@@ -1,0 +1,24 @@
+# ESP-IDF generated files
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+
+# Local credentials and configuration
+.env
+secrets.h
+credentials.h
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Python and local helper files
+__pycache__/
+*.pyc
+library_helper/
+library_inspect/
+.library_helpers_*/
+
