@@ -1,6 +1,6 @@
 # Decision 0001: Use an NTC Probe and ADS1115
 
-**Status:** Accepted  
+**Status:** Aborted  
 **Date:** 2026-11-10
 
 ## Initial Direction: Type-K Thermocouple
