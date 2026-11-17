@@ -113,3 +113,61 @@ Finally, I studied the ESP32-S3 strapping pins. GPIO0, GPIO3, GPIO45, and GPIO46
 ### Reflection
 
 The most important change in my understanding was that pin selection is a system-design task rather than simply finding an unused GPIO number. Each candidate pin can interact with boot configuration, memory, USB, debugging, or an onboard component. Studying these constraints took longer than copying a wiring diagram, but it made the design intentional and gave me a clearer picture of how firmware, chip architecture, and board hardware affect one another.
+
+---
+
+## Day 3 - November 16, 2026
+
+### Objective
+
+Consolidate the core C knowledge needed to work confidently with ESP-IDF, FreeRTOS, hardware drivers, and interrupt-based embedded software. Although the application will be written primarily in C++, many ESP-IDF interfaces and low-level embedded concepts follow C conventions.
+
+### Progress
+
+I completed a structured review of the most important C fundamentals. I revisited pass-by-value, pointers, addresses, dereferencing, and the difference between a null pointer and the value stored through a valid pointer. I also reviewed storage duration and lifetime across the stack, static storage, and the heap.
+
+I worked through arrays and pointer decay, C strings and null terminators, structures, enumerations, unions, fixed-width integer types, and bitwise flags. Exercises confirmed my understanding of array traversal, string size versus string length, structure copying, bit masks, callback execution, and the binary and hexadecimal representation of integer data.
+
+Memory management was a major focus. I reviewed `malloc`, `realloc`, and `free`, including ownership, use-after-free, double-free errors, and the safe pattern of storing the result of `realloc` in a temporary pointer before replacing the original pointer. This helped clarify that two pointers can refer to the same allocation and that freeing the allocation invalidates every pointer that still refers to it.
+
+I also reviewed function pointers and callbacks, structure padding, endianness, error-code conventions, undefined behavior, and the roles of `const`, `static`, `volatile`, and `extern`. Headers, preprocessing, and state machines were already familiar, so I moved through those topics quickly and concentrated on the areas that required more careful reasoning.
+
+The final part connected C semantics to FreeRTOS and interrupt-driven firmware. I learned that `xQueueSend(queue, &sample, ...)` receives the address of `sample` as the source location but copies `sizeof(SensorSample)` bytes into the queue's own storage. Queueing a pointer instead would copy only the address and could create a dangling-pointer problem if the original object went out of scope.
+
+I also corrected my understanding of critical sections. They do not run at a higher priority than interrupts. Instead, they temporarily prevent eligible interrupts on the current core and use synchronization to exclude the other ESP32-S3 core. They must remain short because interrupts and the other core may be forced to wait. Blocking operations such as I�C communication, logging, Wi-Fi activity, delays, or task yielding should not occur inside a critical section or interrupt service routine.
+
+### Connection to the Thermometer Project
+
+The initial ADS1115 implementation will use simple periodic polling so that wiring and I�C communication can be validated with minimal complexity. A later interrupt-driven version may configure the ADS1115 `ALERT/RDY` output as a conversion-ready signal connected to an ESP32-S3 GPIO interrupt.
+
+In that design, the interrupt service routine would perform only the minimum urgent work: notify the sensor task using an ISR-safe FreeRTOS notification. The sensor task would then perform the slower I�C read, calculate the measurement, and copy a completed `SensorSample` structure into a queue for processing or communication. This separates real-time interrupt response from normal application work.
+
+### What I Learned
+
+- C always passes function arguments by value, including pointer values.
+- Passing an address allows a function to modify the referenced object, but the pointer itself is still copied into the function parameter.
+- Object lifetime and ownership are separate from the number of pointers referring to an allocation.
+- C strings require space for a terminating null character.
+- Fixed-width integers and bit masks are important when working with hardware registers and protocols.
+- FreeRTOS queues can copy complete structures, which avoids many shared-lifetime problems.
+- Critical sections are synchronization mechanisms, not higher-priority functions.
+- Interrupt handlers should do minimal work and defer slow operations to normal tasks.
+
+### Open Questions and Risks
+
+- Apply these concepts correctly when working with real ESP-IDF driver structures and callback APIs.
+- Decide which data should be copied through queues and which resources should have a single clear owner.
+- Verify which ESP-IDF APIs are safe to call from an interrupt context before implementing any ISR.
+- Avoid adding concurrency before the basic sensor measurement path is proven.
+
+### Next Steps
+
+1. Complete and verify the unpowered breadboard wiring.
+2. Create the initial ESP-IDF C++ project.
+3. Use simple polling to detect and read the ADS1115.
+4. Apply explicit error checking and ownership rules in the driver code.
+5. Introduce FreeRTOS tasks, queues, synchronization, and interrupts only when the working prototype creates a clear need for them.
+
+### Reflection
+
+This review strengthened the connection between C syntax and real embedded-system behavior. I was already comfortable with several higher-level programming ideas, but C required more precise reasoning about addresses, object lifetime, memory ownership, data representation, and concurrency. Understanding these foundations should make ESP-IDF's C-based APIs less mysterious and help me write safer C++ firmware that interacts correctly with hardware and FreeRTOS.
