@@ -116,7 +116,7 @@ The most important change in my understanding was that pin selection is a system
 
 ---
 
-## Day 3 - November 16, 2026
+## Day 3 — November 16, 2026
 
 ### Objective
 
@@ -134,13 +134,13 @@ I also reviewed function pointers and callbacks, structure padding, endianness, 
 
 The final part connected C semantics to FreeRTOS and interrupt-driven firmware. I learned that `xQueueSend(queue, &sample, ...)` receives the address of `sample` as the source location but copies `sizeof(SensorSample)` bytes into the queue's own storage. Queueing a pointer instead would copy only the address and could create a dangling-pointer problem if the original object went out of scope.
 
-I also corrected my understanding of critical sections. They do not run at a higher priority than interrupts. Instead, they temporarily prevent eligible interrupts on the current core and use synchronization to exclude the other ESP32-S3 core. They must remain short because interrupts and the other core may be forced to wait. Blocking operations such as I�C communication, logging, Wi-Fi activity, delays, or task yielding should not occur inside a critical section or interrupt service routine.
+I also corrected my understanding of critical sections. They do not run at a higher priority than interrupts. Instead, they temporarily prevent eligible interrupts on the current core and use synchronization to exclude the other ESP32-S3 core. They must remain short because interrupts and the other core may be forced to wait. Blocking operations such as I²C communication, logging, Wi-Fi activity, delays, or task yielding should not occur inside a critical section or interrupt service routine.
 
 ### Connection to the Thermometer Project
 
-The initial ADS1115 implementation will use simple periodic polling so that wiring and I�C communication can be validated with minimal complexity. A later interrupt-driven version may configure the ADS1115 `ALERT/RDY` output as a conversion-ready signal connected to an ESP32-S3 GPIO interrupt.
+The initial ADS1115 implementation will use simple periodic polling so that wiring and I²C communication can be validated with minimal complexity. A later interrupt-driven version may configure the ADS1115 `ALERT/RDY` output as a conversion-ready signal connected to an ESP32-S3 GPIO interrupt.
 
-In that design, the interrupt service routine would perform only the minimum urgent work: notify the sensor task using an ISR-safe FreeRTOS notification. The sensor task would then perform the slower I�C read, calculate the measurement, and copy a completed `SensorSample` structure into a queue for processing or communication. This separates real-time interrupt response from normal application work.
+In that design, the interrupt service routine would perform only the minimum urgent work: notify the sensor task using an ISR-safe FreeRTOS notification. The sensor task would then perform the slower I²C read, calculate the measurement, and copy a completed `SensorSample` structure into a queue for processing or communication. This separates real-time interrupt response from normal application work.
 
 ### What I Learned
 
