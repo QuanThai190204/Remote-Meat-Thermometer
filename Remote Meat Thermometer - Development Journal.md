@@ -171,3 +171,132 @@ In that design, the interrupt service routine would perform only the minimum urg
 ### Reflection
 
 This review strengthened the connection between C syntax and real embedded-system behavior. I was already comfortable with several higher-level programming ideas, but C required more precise reasoning about addresses, object lifetime, memory ownership, data representation, and concurrency. Understanding these foundations should make ESP-IDF's C-based APIs less mysterious and help me write safer C++ firmware that interacts correctly with hardware and FreeRTOS.
+
+---
+
+## Day 4 — November 18, 2026
+
+### Objective
+
+Begin transitioning from C fundamentals to the C++ features needed for safe ESP-IDF firmware, while resolving remaining questions about the prototype's I²C pull-ups.
+
+### Progress
+
+I began a structured C++ review based on the C concepts studied earlier. The first focus was the distinction between references and pointers. A reference aliases an existing object and is normally used when an object must be present, while a pointer can be null and can be redirected to another object. I also reviewed const references as a way to avoid unnecessary copies while preventing modification through the parameter. This reinforced that references improve syntax but do not remove lifetime hazards: a reference becomes invalid if the object it refers to no longer exists.
+
+I connected constructors, destructors, and scope-based lifetime to resource management. Rather than treating cleanup as a separate manual step, C++ can bind the lifetime of a hardware or operating-system resource to an object. This RAII model is relevant to I²C devices, driver handles, locks, and dynamically allocated memory.
+
+Ownership led into copy and move semantics. Copying a class that owns a unique hardware handle could cause two objects to believe they own the same resource, creating duplicate cleanup or conflicting access. A safer hardware wrapper should normally prohibit copying. If transfer of ownership is useful, moving can transfer the handle and leave the source object in a safe empty state. I also reviewed the intended roles of direct objects and smart pointers: use a direct member when lifetime is naturally tied to its parent, use `std::unique_ptr` when dynamic allocation or transferable ownership is actually needed, and use `std::shared_ptr` only for genuine shared ownership. `std::weak_ptr` was discussed but deprioritized because no current project requirement needs a shared-ownership graph.
+
+The hardware discussion clarified that I²C SDA and SCL are open-drain signals and require pull-up resistors. The selected ADS1115 breakout appears to provide pull-ups for those bus lines, subject to verification on the actual board. The `ALERT/RDY` signal is a separate open-drain output and would require its own pull-up if used. It will remain unconnected in the initial polling-based prototype.
+
+### Key Design Decisions
+
+- Prefer scope-bound objects and RAII for firmware resources.
+- Treat hardware handles as uniquely owned; do not allow owning wrappers to be copied.
+- Prefer direct object composition, introducing `std::unique_ptr` only when dynamic lifetime or ownership transfer provides a clear benefit.
+- Keep ADS1115 `ALERT/RDY` unconnected during the initial polling implementation.
+- Verify the actual breakout's pull-up components rather than relying only on a generic module description.
+
+### Connection to the Thermometer Project
+
+An `Ads1115` class can eventually own or reference the I²C resource it needs and expose measurement operations without leaking low-level handle management into the application. Clear ownership rules will make initialization and cleanup easier to reason about and reduce the risk of duplicated handles or dangling references.
+
+The pull-up clarification also separates two design stages: SDA and SCL are required for the initial polling prototype, while `ALERT/RDY` and its pull-up belong only to a later interrupt-driven revision.
+
+### What I Learned
+
+- References provide aliasing syntax but still depend on the referenced object's lifetime.
+- Const references can avoid copies while preventing modification through the parameter.
+- RAII ties resource acquisition and cleanup to object lifetime.
+- Copy and move behavior must be designed deliberately for resource-owning classes.
+- Smart pointers express ownership; they should not be added when a normal object already provides the correct lifetime.
+- I²C bus pull-ups and the ADS1115 `ALERT/RDY` pull-up serve different signals and should not be treated as interchangeable.
+
+### Open Questions and Risks
+
+- Confirm the selected ADS1115 breakout's physical pull-up resistors before powering the circuit.
+- Determine the exact ownership relationship between the future I²C bus wrapper and ADS1115 driver.
+- Apply the reviewed copy/move rules when real ESP-IDF handles are introduced.
+- No firmware classes or hardware tests were completed during this study session.
+
+### Next Steps
+
+1. Continue the C++ review with containers, compile-time features, callbacks, class relationships, and build organization.
+2. Decide the initial ESP-IDF component boundaries.
+3. Verify the unpowered breadboard wiring and the selected breakout's pull-up arrangement.
+4. Create the minimal firmware project only after the hardware connections are checked.
+
+### Reflection
+
+The main shift was from viewing C++ features as convenience syntax to seeing them as tools for expressing lifetime and ownership. That matters in embedded software because a copied handle, dangling reference, or unclear cleanup responsibility can become a hardware-level reliability problem.
+
+---
+
+## Day 5 — November 19, 2026
+
+### Objective
+
+Complete the C++ concepts most relevant to the thermometer firmware and understand how ESP-IDF organizes C++ source files, component dependencies, and the application entry point.
+
+### Progress
+
+I continued the language review with strongly typed enumerations and standard containers. `enum class` prevents unintended mixing with integers or unrelated enumerations, although explicit conversion is required when a numeric representation is needed. I compared `std::array`, whose fixed-size storage is contained directly in the object, with `std::vector`, whose elements use dynamic storage. For vectors, I clarified the difference between size and capacity: size is the number of constructed elements, while capacity is the amount of allocated element storage available before reallocation. Calling `reserve` can reduce reallocations when the expected maximum is known.
+
+I reviewed compile-time programming with `constexpr` and templates. `constexpr` can make values and functions usable during compilation when their inputs permit it, supporting fixed array sizes and `static_assert`. Template definitions generally remain visible in headers because the compiler must see their bodies when generating concrete specializations.
+
+Callbacks connected C++ objects to C-style APIs. A lambda with no captures can convert to a compatible C function pointer. When a callback needs object state, a common C API pattern passes a `void*` context pointer that the callback converts back to the correct type. This requires careful lifetime management so the object remains valid for as long as the callback can run.
+
+For class relationships, I distinguished inheritance from composition. Inheritance represents an "is-a" relationship and is useful when interchangeable implementations share an interface, such as real and fake sensor implementations. Composition represents a "has-a" relationship and better matches the planned design: a thermometer uses an ADS1115 and probe-conversion logic, while an ADS1115 driver uses an I²C service. A virtual base destructor is required when derived objects may be destroyed through a base pointer.
+
+I then reviewed normal C++ project organization. Header files declare public interfaces, while `.cpp` files define implementations. `#pragma once` prevents repeated processing of the same header. Source files are normally compiled separately and then linked; including one `.cpp` file from another can produce duplicate definitions. C++ name mangling supports overloaded functions, but ESP-IDF expects the application entry symbol named `app_main`. Declaring it with `extern "C"` gives it C linkage and the expected unmangled symbol while its function body can still use C++.
+
+Finally, I studied ESP-IDF component registration. `SRCS` lists the source files compiled for a component, and `INCLUDE_DIRS` identifies directories containing its public headers. `REQUIRES` declares dependencies that form part of the component's public interface and propagates their include paths to consumers. `PRIV_REQUIRES` declares dependencies needed only by the component's implementation. The planned structure is for the `main` component to depend on an `ads1115` component, while the ADS1115 component contains its own header and source file and privately depends on the relevant ESP-IDF driver component. This structure was studied and planned but not yet created.
+
+I also prioritized development equipment for working at home. A multimeter is the first requirement for continuity, voltage, resistance, and pre-power checks. A basic logic analyzer is the next most useful debugging tool for I²C. A soldering station becomes necessary before permanent assembly, or sooner if module headers are not installed. An oscilloscope is valuable later for signal integrity and analog-noise investigation but is not required for the first prototype. I will begin development on Windows and consider Linux or WSL later if the toolchain creates a practical reason to switch.
+
+### Key Design Decisions
+
+- Prefer composition for the planned `Thermometer`, `Ads1115`, probe-conversion, and I²C relationships.
+- Use inheritance only when a real interface-substitution requirement appears, such as swapping real and fake sensor implementations for testing.
+- Keep resource-owning hardware wrappers non-copyable; add move support only if ownership transfer is useful.
+- Plan separate `main` and `ads1115` ESP-IDF components with public and private dependencies declared deliberately.
+- Keep `app_main` as the C-linkage entry point while implementing the firmware in C++.
+- Prioritize a multimeter, then a logic analyzer; defer an oscilloscope until measurements justify it.
+
+### Connection to the Thermometer Project
+
+These concepts provide a concrete direction for the first firmware structure. The application component can coordinate the prototype, while an ADS1115 component isolates register access and I²C transactions. Composition and explicit ownership should keep the measurement path understandable, and clear component dependencies should prevent low-level driver details from spreading into higher layers.
+
+The container review also highlighted that dynamic allocation should be intentional in embedded code. The first fixed set of sensor channels may be represented with fixed-size objects or `std::array`; a `std::vector` should be used only if a genuinely variable collection is needed.
+
+### What I Learned
+
+- Strong types such as `enum class` prevent accidental conversions.
+- `std::array` has a fixed size, while a vector's capacity can exceed its current size and grow through reallocation.
+- Template definitions normally need to be visible where the compiler instantiates them.
+- Noncapturing lambdas can satisfy C callback signatures; stateful callbacks require an explicit context and valid lifetime.
+- Header files expose declarations, source files provide definitions, and the linker combines separately compiled translation units.
+- `extern "C"` changes linkage and symbol naming, not the language used inside the function body.
+- ESP-IDF component dependencies control both linking and header visibility.
+
+### Open Questions and Risks
+
+- Confirm the exact ESP-IDF component names required by the ADS1115 implementation when the selected ESP-IDF version is installed.
+- Decide whether the I²C abstraction should be a direct member, reference, or uniquely owned object after the first driver design is sketched.
+- Avoid dynamic allocation where a fixed-size structure is sufficient.
+- Ensure callback context objects outlive every registered callback.
+- No ESP-IDF project, ADS1115 driver, I²C transaction, or ADC measurement was implemented or tested during these sessions.
+
+### Next Steps
+
+1. Verify the breadboard connections with a multimeter before applying power.
+2. Create the initial ESP-IDF C++ project.
+3. Add the planned `main` and `ads1115` components and their CMake registration.
+4. Initialize I²C on GPIO8/GPIO9 and probe address `0x48`.
+5. Read raw ADS1115 values before adding voltage, resistance, or temperature conversion.
+6. Add abstractions only when the working measurement path demonstrates a clear need.
+
+### Reflection
+
+The two-day review connected language rules to actual firmware architecture. C++ now feels less like an additional layer over C and more like a way to make ownership, lifetime, interfaces, and dependencies explicit. The next challenge is to keep the first implementation small enough that these tools improve clarity rather than adding abstraction before the hardware path works.
