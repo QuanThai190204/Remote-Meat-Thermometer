@@ -300,3 +300,76 @@ The container review also highlighted that dynamic allocation should be intentio
 ### Reflection
 
 The two-day review connected language rules to actual firmware architecture. C++ now feels less like an additional layer over C and more like a way to make ownership, lifetime, interfaces, and dependencies explicit. The next challenge is to keep the first implementation small enough that these tools improve clarity rather than adding abstraction before the hardware path works.
+
+---
+
+## Day 6 — November 20, 2026
+
+### Objective
+
+Move from C++ and ESP-IDF theory into the first working firmware skeleton: create the project structure, build and run it on the ESP32-S3, initialize the I²C master, and begin an ADS1115 driver component without claiming unperformed hardware tests.
+
+### Progress
+
+I created the first ESP-IDF C++ project using ESP-IDF v6.1.1. The application source was changed to `main/main.cpp`, with root and component `CMakeLists.txt` files defining the build. The C++ application exposes `app_main` with C linkage so ESP-IDF can locate the expected entry symbol while the implementation remains C++.
+
+I completed the basic development cycle by building the project, flashing it to the ESP32-S3, and opening the serial monitor. The board booted successfully and printed the application log `MAIN: Remote Meat Thermometer firmware started`. The boot output identified an ESP32-S3 revision v0.2. It also reported that 16 MB of flash was detected while the binary was configured for 2 MB. The firmware still ran, but the configuration mismatch remains to be corrected rather than ignored.
+
+I then initialized the new ESP-IDF I²C master driver using `driver/i2c_master.h`. The application creates a master bus with `i2c_new_master_bus()`, using GPIO8 for SDA and GPIO9 for SCL, and later releases it with `i2c_del_master_bus()`. The serial output confirmed that the I²C master initialization path executed successfully.
+
+I created a separate ADS1115 component with the planned structure:
+
+- `components/ads1115/CMakeLists.txt`
+- `components/ads1115/include/ads1115.hpp`
+- `components/ads1115/ads1115.cpp`
+
+The `Ads1115` class accepts an `i2c_master_bus_handle_t` during initialization. It prepares an `i2c_device_config_t` using seven-bit addressing, address `0x48`, and a 100 kHz SCL speed, then registers the device configuration with `i2c_master_bus_add_device()`. The class uses RAII for the device handle: its destructor calls `i2c_master_bus_rm_device()` when a handle exists, and copy construction and copy assignment are disabled to prevent duplicate ownership.
+
+I also clarified the ESP-IDF component dependencies. The ADS1115 component uses `REQUIRES esp_driver_i2c` because its public header exposes ESP-IDF I²C types. The `main` component still directly includes `driver/i2c_master.h` and calls the bus-management APIs, so it should declare its own private dependency on `esp_driver_i2c` in addition to `ads1115`. Relying on a transitive dependency might compile but would hide a real direct dependency.
+
+Registering an I²C device handle only configures the software driver; it does not prove that a physical ADS1115 is connected or responding. The hardware was not yet wired, so no I²C acknowledgment, register read, ADC conversion, voltage measurement, or temperature calculation was completed today.
+
+### Key Design Decisions
+
+- Use ESP-IDF v6.1.1 and implement the application in C++.
+- Keep `main` and `ads1115` as separate ESP-IDF components.
+- Use GPIO8 for SDA, GPIO9 for SCL, a 100 kHz bus speed, and ADS1115 address `0x48` for the initial prototype.
+- Manage the ADS1115 device handle through a non-copyable RAII class.
+- Declare direct component dependencies explicitly instead of depending on transitive header visibility.
+- Validate the sensor with a real I²C probe before adding conversion or temperature logic.
+
+### Connection to the Thermometer Project
+
+The project now has the first executable firmware path and the beginning of the intended driver boundary. `main` owns the I²C bus lifecycle, while the ADS1115 component owns its registered device handle. This applies the ownership, RAII, header/source separation, and component-dependency concepts studied during the previous two days.
+
+The successful build, flash, monitor, and I²C initialization establish the software foundation for the first physical sensor test. They do not yet validate the ADS1115, probe circuit, or temperature-measurement chain.
+
+### What I Learned
+
+- Building, flashing, and monitoring are separate stages, and a normal reset prints the bootloader and application logs again.
+- `app_main` needs the symbol name expected by ESP-IDF even when its body is written in C++.
+- `i2c_new_master_bus()` initializes the controller and bus resources; it does not detect a sensor by itself.
+- `i2c_master_bus_add_device()` registers device configuration with the driver but does not establish that the physical device acknowledged communication.
+- RAII can safely connect an ESP-IDF handle's cleanup to a C++ object's lifetime.
+- A component that directly uses an API should declare the corresponding dependency even if another component also exposes it transitively.
+
+### Open Questions and Risks
+
+- Correct the flash-size configuration so it matches the detected 16 MB device.
+- Verify the ADS1115 breakout wiring and pull-ups before applying power.
+- Confirm that address `0x48` acknowledges after the hardware is connected.
+- Check every ESP-IDF return code and keep cleanup order correct: remove the ADS1115 device before deleting the I²C bus.
+- No physical ADS1115 communication or analog measurement has been demonstrated yet.
+
+### Next Steps
+
+1. Resolve the configured 2 MB versus detected 16 MB flash-size mismatch.
+2. Verify the unpowered ADS1115 wiring with a multimeter.
+3. Connect the ADS1115 to 3.3 V, GND, GPIO8/SDA, and GPIO9/SCL, with `ADDR` configured for `0x48`.
+4. Implement and run an I²C `probe()` operation that checks for an acknowledgment from `0x48`.
+5. After communication is confirmed, read an ADS1115 register and then obtain raw ADC conversion values.
+6. Delay voltage, resistance, calibration, and temperature conversion until the raw measurement path works.
+
+### Reflection
+
+Today was the first point where the project moved from researching and planning into firmware that ran on the actual ESP32-S3. The most useful lesson was that successful software configuration is not the same as successful hardware communication. Keeping that distinction explicit should make the next debugging stage more disciplined: verify the bus, then the device acknowledgment, then register access, and only afterward the analog and temperature calculations.
