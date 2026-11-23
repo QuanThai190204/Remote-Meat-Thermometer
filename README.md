@@ -2,7 +2,7 @@
 
 An ESP32-S3–based remote meat thermometer developed as a hands-on embedded-systems project. The project is being built from first principles to practise hardware interfacing, ESP-IDF development, sensor calibration, debugging, testing, and technical documentation.
 
-> **Status:** Hardware design and initial breadboard assembly.
+> **Status:** First physical I²C communication verified; the ADS1115 acknowledges at address `0x48`.
 
 ## Project Goal
 
@@ -50,25 +50,26 @@ See [Bill of Materials](docs/bill-of-materials.md) for the current component sta
 
 ## Current Milestone
 
-The immediate goal is to assemble one unpowered breadboard channel and verify every connection before applying power. After verification, firmware development will begin with a minimal ESP-IDF project, serial logging, I²C initialization, and ADS1115 detection.
+The minimal ESP-IDF C++ application, I²C initialization on GPIO8/GPIO9, physical ADS1115 wiring, and address detection at `0x48` are complete. The current milestone is to configure and read ADS1115 registers, then obtain and validate raw ADC conversion values.
 
 ## Planned Development Stages
 
-1. Verify one-channel breadboard wiring.
-2. Create and flash a minimal ESP-IDF C++ application.
-3. Initialize the I²C bus and detect the ADS1115.
-4. Read and validate raw ADC values.
-5. Calculate probe resistance.
-6. Characterize and calibrate the probe.
-7. Convert resistance into temperature.
-8. Add fault detection and automated tests.
-9. Expand to multiple probes.
-10. Add remote communication and a user-facing interface.
+1. [x] Verify the ADS1115 power and I²C wiring.
+2. [x] Create and flash a minimal ESP-IDF C++ application.
+3. [x] Initialize the I²C bus and detect the ADS1115 at `0x48`.
+4. [ ] Configure ADS1115 registers and read validated raw ADC values.
+5. [ ] Calculate probe resistance.
+6. [ ] Characterize and calibrate the probe.
+7. [ ] Convert resistance into temperature.
+8. [ ] Add fault detection and automated tests.
+9. [ ] Expand to multiple probes.
+10. [ ] Add remote communication and a user-facing interface.
 
 ## Important Limitations
 
 - The probe resistance curve has not yet been characterized.
 - The fixed-resistor value has not yet been finalized.
+- ADS1115 address acknowledgment is verified, but register access and ADC conversion have not yet been tested.
 - Temperature accuracy and operating range have not yet been validated.
 - The current wiring is a prototype and is not suitable for unattended operation.
 
