@@ -373,3 +373,75 @@ The successful build, flash, monitor, and I²C initialization establish the soft
 ### Reflection
 
 Today was the first point where the project moved from researching and planning into firmware that ran on the actual ESP32-S3. The most useful lesson was that successful software configuration is not the same as successful hardware communication. Keeping that distinction explicit should make the next debugging stage more disciplined: verify the bus, then the device acknowledgment, then register access, and only afterward the analog and temperature calculations.
+
+---
+
+## Day 7 — November 23, 2026
+
+### Objective
+
+Validate the first physical I²C connection between the ESP32-S3 and ADS1115, then inspect the bus transaction with a logic analyzer to connect the firmware result to the electrical protocol.
+
+### Progress
+
+I completed the initial ADS1115 wiring:
+
+- ESP32-S3 GPIO8 → ADS1115 SDA
+- ESP32-S3 GPIO9 → ADS1115 SCL
+- ESP32-S3 3.3 V → ADS1115 VDD
+- ESP32-S3 GND → ADS1115 GND
+- ADS1115 ADDR → GND, selecting address `0x48`
+
+I added `Ads1115::probe(int timeout_ms) const`. The method validates that the I²C bus handle exists, rejects a negative timeout, and calls `i2c_master_probe(bus_handle_, address_, timeout_ms)`. The application handles the result explicitly: `ESP_OK` reports detection, `ESP_ERR_NOT_FOUND` reports no acknowledgment, and other failures are logged using `esp_err_to_name()`.
+
+Running the firmware successfully detected the ADS1115 at `0x48`. This was the first verified communication with the physical ADC. It confirmed that the device was powered, the SDA/SCL wiring and shared ground were functional, the bus had working pull-ups, ADDR selected the expected address, and the ADS1115 acknowledged the transaction. It did not yet verify register access or analog conversion.
+
+I then captured the probe transaction with a logic analyzer. The waveform showed the expected I²C structure: a START condition, eight transmitted address/R/W bits, a ninth clock for acknowledgment, and a STOP condition. The capture was consistent with the ADS1115 pulling SDA low during the acknowledgment bit.
+
+The timing analysis estimated approximately 22 µs across two SCL periods, or about 11 µs per period. This corresponds to roughly 91 kHz, reasonably close to the configured 100 kHz bus rate. I also measured approximately 4 µs between the SDA transition and the relevant SCL sampling edge, providing a clear stable-data interval in this capture.
+
+The address representation initially caused confusion. ADS1115 address `0x48` is the seven-bit value `1001000`. I²C places that address in bits 7–1 of the first transmitted byte and uses bit 0 for the read/write direction. Therefore, the transmitted address byte is `0x90` (`10010000`) for a write and `0x91` (`10010001`) for a read. Seeing `0x90` on the wire is therefore consistent with probing the seven-bit device address `0x48`.
+
+I also clarified the timing rules visible in the capture. A START condition is SDA changing from HIGH to LOW while SCL is HIGH, and a STOP condition is SDA changing from LOW to HIGH while SCL is HIGH. Ordinary data should change while SCL is LOW and remain stable while SCL is HIGH. The receiver interprets SDA after the SCL rising transition, during the stable HIGH interval, rather than treating an arbitrary voltage on the rising slope as the bit value. I also reviewed the time units used by the analyzer: one microsecond (µs) is 1,000 nanoseconds (ns).
+
+### Key Design Decisions
+
+- Keep the initial ADS1115 address at `0x48` by tying ADDR to GND.
+- Continue using GPIO8/GPIO9 and the 100 kHz standard-mode I²C configuration.
+- Preserve explicit probe result handling rather than treating every failure as “device not found.”
+- Use the logic analyzer to validate bus-level behavior before moving to register configuration and ADC conversions.
+
+### Connection to the Thermometer Project
+
+The digital communication path from the ESP32-S3 to the ADS1115 is now physically verified. This completes the earlier milestone of proving power, wiring, I²C initialization, addressing, and device acknowledgment. The remaining measurement chain—ADS1115 configuration, analog input sampling, probe resistance calculation, and temperature conversion—has not yet been validated.
+
+The logic-analyzer capture also provides evidence beyond a successful log message. It shows the clock, transmitted address byte, and acknowledgment on the actual wires, which will be useful when debugging future register transactions.
+
+### What I Learned
+
+- An ESP-IDF probe result of `ESP_OK` means a device acknowledged the selected address.
+- A seven-bit I²C address is shifted left before transmission so the lowest bit can carry the read/write direction.
+- `0x48`, `0x90`, and `0x91` describe the same device in different address/transaction contexts.
+- Each address transfer uses eight data bits followed by a ninth acknowledgment clock.
+- SDA is expected to remain stable during the SCL HIGH interval except for START and STOP conditions.
+- Logic-analyzer timing measurements can confirm whether the observed bus frequency is consistent with the firmware configuration.
+
+### Open Questions and Risks
+
+- The ADS1115 configuration register has not yet been written or read back.
+- No conversion-ready status, raw ADC sample, input voltage, thermistor resistance, or temperature has been measured.
+- The earlier flash-size configuration mismatch still needs to be resolved if it remains present.
+- Future captures should record analyzer settings such as sample rate and decoder configuration so measurements are reproducible.
+
+### Next Steps
+
+1. Implement an ADS1115 register-write operation.
+2. Configure the multiplexer, programmable gain, operating mode, data rate, and comparator bits deliberately.
+3. Read back the configuration register to verify the transaction.
+4. Capture and decode the register transaction with the logic analyzer.
+5. Read a raw conversion value only after configuration access works.
+6. Add the probe voltage divider and temperature-conversion stages afterward.
+
+### Reflection
+
+Today connected three levels of the project that had previously been separate: C++ driver code, the ESP-IDF I²C API, and the electrical waveform on the wires. A successful address probe was useful, but observing the address byte and acknowledgment made the result much more concrete. I now have a clearer model of how the seven-bit address, read/write bit, clock edges, data stability, and acknowledgment combine into a real I²C transaction.
