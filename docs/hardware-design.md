@@ -100,6 +100,12 @@ Before connecting USB power:
 6. Confirm `ADDR` is connected to GND for address `0x48`.
 7. Verify the probe-jack terminals with a continuity test.
 
+## Verified I²C Milestone
+
+On November 23, 2026, the initial digital connection was physically tested with GPIO8 connected to SDA, GPIO9 to SCL, 3.3 V to VDD, a shared ground, and ADDR tied to GND.
+
+The ESP-IDF address probe received an acknowledgment from the ADS1115 at seven-bit address `0x48`. A logic-analyzer capture also showed the address transfer and ACK at approximately the configured 100 kHz bus rate. This verifies the power and I²C path only; ADS1115 register access, analog-channel wiring, ADC conversion, and the NTC measurement circuit remain unverified.
+
 ## Unresolved Design Parameters
 
 - Exact probe nominal resistance and resistance curve
