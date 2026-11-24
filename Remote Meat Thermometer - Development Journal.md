@@ -410,6 +410,7 @@ I also clarified the timing rules visible in the capture. A START condition is S
 - Continue using GPIO8/GPIO9 and the 100 kHz standard-mode I²C configuration.
 - Preserve explicit probe result handling rather than treating every failure as “device not found.”
 - Use the logic analyzer to validate bus-level behavior before moving to register configuration and ADC conversions.
+- Using osciloscope and figure out that there is a noise that raises SDA from 0 to 2.5V before SCL raises to HIGH, which alters bit value. Figuring out the noise is from the motor nearby, once the motor is removed, the noise is gone and I can correctly read the value. (first fix using osciloscope)  
 
 ### Connection to the Thermometer Project
 
