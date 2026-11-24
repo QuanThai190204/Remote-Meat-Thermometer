@@ -35,3 +35,9 @@ The ADS1115 probe calls `i2c_master_probe()` and distinguishes successful acknow
 ## Next Firmware Milestone
 
 Implement ADS1115 register access, configure the multiplexer, programmable gain, operating mode, and data rate, then read back the configuration before attempting raw conversions.
+
+## Configuration and `sdkconfig`
+
+The committed `sdkconfig.defaults` stores intentional shared defaults, including the 16 MB flash size. Run `idf.py set-target esp32s3` once in a clean clone, then configure or build the project. ESP-IDF generates `firmware/sdkconfig` locally from Kconfig and these defaults. The generated file is ignored because it contains many environment- and tool-version-derived options.
+
+The VS Code ESP-IDF extension uses the `firmware/` directory as the project root and reads the generated `sdkconfig` there. It can open the same configuration through **ESP-IDF: SDK Configuration Editor (menuconfig)**.
