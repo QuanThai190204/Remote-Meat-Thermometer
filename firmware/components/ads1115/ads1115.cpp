@@ -1,5 +1,6 @@
 #include "ads1115.hpp"
 
+//constructor and destructor
 Ads1115::Ads1115(std::uint8_t address)
     : address_{address}
 {
@@ -11,6 +12,48 @@ Ads1115::~Ads1115()
         i2c_master_bus_rm_device(device_handle_);
     }
 }
+
+//public functions
+std::uint16_t Ads1115::build_configuration(
+    Mux mux,
+    PgaRange pga_range,
+    OperatingMode operating_mode,
+    DataRate data_rate,
+    ComparatorQueue comparator_queue
+) noexcept
+{
+    constexpr std::uint16_t START_CONVERSION = 1u << 15;
+
+    return START_CONVERSION
+        | (static_cast<std::uint16_t>(mux) << 12)
+        | (static_cast<std::uint16_t>(pga_range) << 9)
+        | (static_cast<std::uint16_t>(operating_mode) << 8)
+        | (static_cast<std::uint16_t>(data_rate) << 5)
+        | static_cast<std::uint16_t>(comparator_queue);
+}
+
+
+esp_err_t Ads1115::start_single_conversion(
+    Mux mux,
+    PgaRange pga_range,
+    DataRate data_rate
+)
+{
+    const std::uint16_t configuration =
+        build_configuration(
+            mux,
+            pga_range,
+            OperatingMode::SingleShot,
+            data_rate,
+            ComparatorQueue::Disabled
+        );
+
+    return write_register(
+        Register::Config,
+        configuration
+    );
+}
+
 
 esp_err_t Ads1115::initialize(
     i2c_master_bus_handle_t bus_handle
@@ -63,4 +106,29 @@ esp_err_t Ads1115::probe(int timeout_ms) const
 std::uint8_t Ads1115::address() const
 {
     return address_;
+}
+
+
+//private functions
+esp_err_t Ads1115::write_register(
+    Register register_address,
+    std::uint16_t value
+)
+{
+    if (device_handle_ == nullptr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const std::uint8_t write_buffer[] = {
+        static_cast<std::uint8_t>(register_address),
+        static_cast<std::uint8_t>((value >> 8) & 0xFF),
+        static_cast<std::uint8_t>(value & 0xFF)
+    };
+
+    return i2c_master_transmit(
+        device_handle_,
+        write_buffer,
+        sizeof(write_buffer),
+        DEFAULT_TIMEOUT_MS
+    );
 }

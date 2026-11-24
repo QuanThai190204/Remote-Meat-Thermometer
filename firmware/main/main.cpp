@@ -47,9 +47,6 @@ extern "C" void app_main()
         );
         
         //while (true) {
-
-            ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(250000));
-            ESP_ERROR_CHECK(esp_light_sleep_start());
             
             const esp_err_t probe_result = adc.probe();
             if (probe_result == ESP_OK) {
@@ -73,6 +70,13 @@ extern "C" void app_main()
                     esp_err_to_name(probe_result)
                 );
             }
+
+            ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(250000));
+            ESP_ERROR_CHECK(esp_light_sleep_start());
+
+            ESP_ERROR_CHECK(
+                adc.start_single_conversion()
+            );
         //}
         
 
