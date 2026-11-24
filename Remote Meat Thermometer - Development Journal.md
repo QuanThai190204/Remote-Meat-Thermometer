@@ -446,3 +446,58 @@ The logic-analyzer capture also provides evidence beyond a successful log messag
 ### Reflection
 
 Today connected three levels of the project that had previously been separate: C++ driver code, the ESP-IDF I²C API, and the electrical waveform on the wires. A successful address probe was useful, but observing the address byte and acknowledgment made the result much more concrete. I now have a clearer model of how the seven-bit address, read/write bit, clock edges, data stability, and acknowledgment combine into a real I²C transaction.
+
+---
+
+## Day 8 — November 24, 2026
+
+### Objective
+
+Move the project-specific ESP-IDF code out of the general ESP32 learning repository and make the Remote Meat Thermometer repository the authoritative home for continued firmware development.
+
+### Progress
+
+I compared the two repositories and confirmed that the ESP32 learning project had already become thermometer-specific: it contained the ADS1115 component, GPIO8/GPIO9 I²C setup, address probing, and the temporary sleep behavior used while inspecting the transaction. Meanwhile, the Remote Meat Thermometer repository contained the project documentation but only a firmware placeholder.
+
+I migrated the ESP-IDF project into `firmware/`, including the root CMake project, `main` component, ADS1115 component, public header, `.clangd` configuration, and firmware documentation. The CMake project name was changed from the generic `ESP32` name to `remote_meat_thermometer`.
+
+I kept the ESP32 repository intact as a learning-history and experimentation repository rather than deleting or rewriting it. Project-specific ADS1115 register access, ADC conversion, and temperature work should continue only in Remote Meat Thermometer so the two repositories do not develop conflicting copies.
+
+I also established a reproducible configuration strategy. The generated `sdkconfig` remains ignored, while `firmware/sdkconfig.defaults` records the intentional 16 MB flash-size setting. On a clean local clone, selecting the `esp32s3` target and configuring or building the project will generate a local `sdkconfig` from ESP-IDF Kconfig definitions and the committed defaults.
+
+The smaller board and module reference files were copied into `firmware/Datasheet/`. Three large manuals that exceeded the connected transfer limit remain preserved in the ESP32 repository and are linked from the new datasheet index rather than being silently omitted.
+
+### Key Design Decisions
+
+- Treat `Remote-Meat-Thermometer/firmware` as the authoritative product firmware.
+- Retain `ESP32` as a sandbox for isolated learning exercises and historical commits.
+- Use the local repository clone as the working copy and GitHub as its remote, synchronized through pull and push rather than manual duplicate folders.
+- Commit `sdkconfig.defaults` for intentional shared defaults while ignoring generated `sdkconfig`.
+- Require a clean build, flash, and address-probe regression test from the migrated location before adding new ADS1115 features.
+
+### What I Learned
+
+- A GitHub repository and its local clone are two synchronized locations for one codebase, not separate versions that should be edited independently.
+- ESP-IDF obtains configuration options from component Kconfig files and generates `sdkconfig` for the local project.
+- `sdkconfig.defaults` provides reproducible starting values without committing every generated configuration option.
+- Moving code at a working milestone is safer than maintaining the same driver in two repositories.
+
+### Open Questions and Risks
+
+- The migrated firmware structure is verified in GitHub but has not yet been built or flashed from its new `firmware/` location.
+- The local target must be set to `esp32s3` before the first clean build.
+- The large linked manuals are not physically duplicated in the thermometer repository.
+- Temporary analyzer-specific behavior in `main.cpp` should be reviewed before it becomes part of the permanent application flow.
+
+### Next Steps
+
+1. Pull or clone the updated Remote Meat Thermometer repository locally.
+2. Open the `firmware/` directory as the ESP-IDF project in VS Code.
+3. Select the `esp32s3` target and allow ESP-IDF to generate the local `sdkconfig`.
+4. Build, flash, and confirm that the ADS1115 still acknowledges at `0x48`.
+5. Commit any migration fixes before implementing configuration-register access.
+6. Continue project-specific work only in the Remote Meat Thermometer repository.
+
+### Reflection
+
+This transition separates learning experiments from the actual product without discarding either history. The firmware has reached the point where its next changes—register configuration, conversions, and sensor processing—are meaningful project work. Moving now keeps that engineering history beside the requirements, hardware decisions, tests, and journal that explain why the code exists.
