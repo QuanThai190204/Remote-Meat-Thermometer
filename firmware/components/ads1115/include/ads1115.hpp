@@ -94,6 +94,14 @@ public:
     DataRate data_rate = DataRate::Sps8
     );
 
+    esp_err_t conversion_ready(
+    bool& ready
+    ) const;
+
+    esp_err_t read_raw(
+    std::int16_t& raw_value
+    ) const;
+
 private:
     //enums
     enum class Register : std::uint8_t
@@ -114,6 +122,11 @@ private:
     Register register_address,
     std::uint16_t value
     );
+
+    esp_err_t read_register(
+    Register register_address,
+    std::uint16_t& value
+    ) const;
 
     
 };

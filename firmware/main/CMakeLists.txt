@@ -6,4 +6,5 @@ idf_component_register(SRCS "main.cpp"
                                     log
                                     esp_common
                                     esp_hw_support
-                                    esp_timer)
+                                    esp_timer
+                                    freertos)

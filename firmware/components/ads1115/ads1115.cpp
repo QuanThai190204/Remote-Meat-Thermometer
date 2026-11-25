@@ -54,6 +54,30 @@ esp_err_t Ads1115::start_single_conversion(
     );
 }
 
+esp_err_t Ads1115::conversion_ready(
+    bool& ready
+) const
+{
+    ready = false;
+
+    std::uint16_t configuration = 0;
+
+    const esp_err_t result = read_register(
+        Register::Config,
+        configuration
+    );
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    constexpr std::uint16_t OS_MASK = 1u << 15;
+
+    ready = (configuration & OS_MASK) != 0;
+
+    return ESP_OK;
+}
+
 
 esp_err_t Ads1115::initialize(
     i2c_master_bus_handle_t bus_handle
@@ -109,6 +133,29 @@ std::uint8_t Ads1115::address() const
 }
 
 
+esp_err_t Ads1115::read_raw(
+    std::int16_t& raw_value
+) const
+{
+    std::uint16_t register_value = 0;
+
+    const esp_err_t result = read_register(
+        Register::Conversion,
+        register_value
+    );
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    raw_value = static_cast<std::int16_t>(
+        register_value
+    );
+
+    return ESP_OK;
+}
+
+
 //private functions
 esp_err_t Ads1115::write_register(
     Register register_address,
@@ -131,4 +178,39 @@ esp_err_t Ads1115::write_register(
         sizeof(write_buffer),
         DEFAULT_TIMEOUT_MS
     );
+}
+
+esp_err_t Ads1115::read_register(
+    Register register_address,
+    std::uint16_t& value
+) const
+{
+    if (device_handle_ == nullptr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const std::uint8_t pointer =
+        static_cast<std::uint8_t>(register_address);
+
+    std::uint8_t read_buffer[2]{};
+
+    const esp_err_t result =
+        i2c_master_transmit_receive(
+            device_handle_,
+            &pointer,
+            sizeof(pointer),
+            read_buffer,
+            sizeof(read_buffer),
+            DEFAULT_TIMEOUT_MS
+        );
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    value =
+        (static_cast<std::uint16_t>(read_buffer[0]) << 8)
+        | static_cast<std::uint16_t>(read_buffer[1]);
+
+    return ESP_OK;
 }
