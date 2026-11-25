@@ -2,7 +2,7 @@
 
 An ESP32-S3–based remote meat thermometer developed as a hands-on embedded-systems project. The project is being built from first principles to practise hardware interfacing, ESP-IDF development, sensor calibration, debugging, testing, and technical documentation.
 
-> **Status:** First physical I²C communication verified; the ADS1115 acknowledges at address `0x48`.
+> **Status:** ADS1115 single-shot acquisition is verified; the firmware averages eight AIN0 samples and reports voltage on a two-second FreeRTOS schedule.
 
 ## Project Goal
 
@@ -50,14 +50,14 @@ See [Bill of Materials](docs/bill-of-materials.md) for the current component sta
 
 ## Current Milestone
 
-The minimal ESP-IDF C++ application, I²C initialization on GPIO8/GPIO9, physical ADS1115 wiring, and address detection at `0x48` are complete. The current milestone is to configure and read ADS1115 registers, then obtain and validate raw ADC conversion values.
+The ESP-IDF C++ application now configures the ADS1115, polls conversion readiness, reads signed raw codes, converts them to voltage, and averages eight AIN0 samples every two seconds. The current milestone is to verify the divider supply and resistor with a multimeter, then connect the NTC probe and validate voltage-to-resistance conversion.
 
 ## Planned Development Stages
 
 1. [x] Verify the ADS1115 power and I²C wiring.
 2. [x] Create and flash a minimal ESP-IDF C++ application.
 3. [x] Initialize the I²C bus and detect the ADS1115 at `0x48`.
-4. [ ] Configure ADS1115 registers and read validated raw ADC values.
+4. [x] Configure ADS1115 registers and read validated raw ADC values.
 5. [ ] Calculate probe resistance.
 6. [ ] Characterize and calibrate the probe.
 7. [ ] Convert resistance into temperature.
@@ -69,7 +69,7 @@ The minimal ESP-IDF C++ application, I²C initialization on GPIO8/GPIO9, physica
 
 - The probe resistance curve has not yet been characterized.
 - The fixed-resistor value has not yet been finalized.
-- ADS1115 address acknowledgment is verified, but register access and ADC conversion have not yet been tested.
+- ADS1115 register access and voltage acquisition are verified, but the provisional `3.404125 V` divider-supply estimate has not been confirmed with a multimeter.
 - Temperature accuracy and operating range have not yet been validated.
 - The current wiring is a prototype and is not suitable for unattended operation.
 

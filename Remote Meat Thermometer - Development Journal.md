@@ -529,3 +529,69 @@ The completed transmit confirms the register-write path, but it does not confirm
 ### Reflection
 
 Today changed the ADS1115 from a device that merely acknowledged its address into a device I could configure intentionally. The most valuable part was connecting the datasheet's register table to C++ types, the exact bytes sent over I²C, and the clock pulses visible on the oscilloscope. I also learned to separate a successful write from a verified conversion: the next stage must prove the stored configuration and returned ADC value rather than assuming they are correct.
+
+---
+
+## Day 9 — November 25, 2026
+
+### Objective
+
+Complete a reusable ADS1115 voltage-acquisition path, run it periodically with FreeRTOS timing, and begin separating NTC thermistor calculations into their own firmware component.
+
+### Progress
+
+I extended the ADS1115 driver from register configuration to a complete single-shot conversion path. The driver can now read 16-bit registers, inspect the configuration register's OS bit to determine when a conversion is ready, read the signed conversion code, and convert that code to volts using the selected PGA range. The higher-level `read_voltage()` operation accepts the multiplexer, PGA range, and data rate as parameters, starts the conversion, polls readiness, and returns `ESP_ERR_TIMEOUT` if the device does not become ready within 20 checks separated by 10 ms.
+
+I tested the path using AIN0-to-GND, the ±4.096 V range, and 8 samples per second. One test returned raw code `7401`, which converted to approximately `0.925125 V` using the 125 µV-per-code scale for that range. Connecting AIN0 to ground also produced the expected near-ground behavior. These checks verified the conversion-ready, signed-register-read, and raw-to-voltage path rather than only confirming that the device acknowledged on I²C.
+
+I then added `read_average_voltage()`. It rejects a sample count of zero, performs sequential voltage conversions, and returns their arithmetic mean. The application currently averages eight samples. At 8 SPS, collecting eight new single-shot samples takes roughly one second, so the measurement interval must allow time for the acquisition itself.
+
+The application now repeats this averaged measurement on a two-second period using `xTaskDelayUntil()`. I clarified that this function maintains an absolute periodic schedule: the stored wake time advances by the configured period, producing target times such as 2, 4, 6, and 8 seconds from the starting reference. This differs from delaying for two seconds after the measurement finishes, which would add acquisition time to every cycle and cause drift.
+
+Finally, I created the local component structure `components/ntc_thermistor/`, containing `include/ntc_thermistor.hpp`, `ntc_thermistor.cpp`, and `CMakeLists.txt`. Its initial API stores the divider supply voltage and fixed resistance, then converts a measured junction voltage using:
+
+`R_NTC = R_fixed × V_measured / (V_supply − V_measured)`
+
+The implementation validates its configuration and rejects non-finite voltages, negative voltages, and voltages greater than or equal to the supply. I used a provisional `10 kΩ` fixed resistor and `3.404125 V` supply value while organizing the code. The supply value came from the ADS1115 reading with AIN0 connected to VDD and still requires confirmation with a multimeter.
+
+### Key Design Decisions
+
+- Keep the ADC conversion API parameterized so channel, PGA range, and data rate remain explicit at each call site.
+- Average eight independent single-shot samples before reporting a voltage.
+- Use `xTaskDelayUntil()` for a stable two-second acquisition period rather than delaying relative to the end of each loop.
+- Separate thermistor-divider calculations from the ADS1115 driver so the ADC component remains responsible only for data acquisition.
+- Treat `3.404125 V` and `10 kΩ` as provisional engineering inputs, not calibrated values.
+
+### Connection to the Thermometer Project
+
+The firmware now covers the path from an analog voltage at AIN0 to a periodically reported averaged voltage. This completes the ADC acquisition stage needed before a real NTC divider can be interpreted. The new thermistor component establishes the next boundary in the design: the ADS1115 produces voltage, while the thermistor logic converts that voltage into resistance. Temperature conversion will remain a later stage because it requires the actual probe and a verified resistance curve.
+
+### What I Learned
+
+- A complete single-shot ADC operation requires configuration, conversion-ready checking, signed data retrieval, and scale conversion.
+- The PGA selection must be passed consistently into both configuration and raw-code conversion.
+- Averaging reduces short-term variation but increases acquisition time in proportion to the sample count and data rate.
+- `xTaskDelayUntil()` maintains a periodic schedule by updating the previous wake time; it does not run concurrently with the measurement code.
+- Divider resistance calculations require the actual supply voltage, even when that value is stored as a class configuration rather than passed into every method call.
+- Separating acquisition and sensor-model components creates clearer responsibilities and makes later testing easier.
+
+### Open Questions and Risks
+
+- The `3.404125 V` supply estimate is derived from the ADC and must be checked with a multimeter before it is treated as the divider supply voltage.
+- The actual fixed resistor must be measured rather than assumed to be exactly `10 kΩ`.
+- I do not yet have the selected NTC probe available, so no real thermistor resistance or temperature measurement has been completed.
+- The probe's resistance-versus-temperature behavior and final conversion model remain unverified.
+- The local `ntc_thermistor` component still needs review and a source-code commit to the repository.
+
+### Next Steps
+
+1. Measure the divider supply and fixed resistor with a multimeter.
+2. Obtain and wire the NTC probe as a voltage divider connected to ADS1115 AIN0.
+3. Test the voltage-to-resistance calculation with real measurements and boundary cases.
+4. Commit the reviewed `ntc_thermistor` component and integrate it into the measurement loop.
+5. Characterize the probe before choosing and validating a resistance-to-temperature model.
+
+### Reflection
+
+Today moved the firmware from individual ADS1115 register operations to a repeatable measurement pipeline. The most useful change in my understanding was seeing how data rate, averaging, and task timing interact: a measurement period is a scheduling decision that must account for the time required to collect the samples. Separating voltage acquisition from thermistor calculations also made the path toward temperature measurement clearer without claiming results that the unavailable probe cannot yet provide.
+
