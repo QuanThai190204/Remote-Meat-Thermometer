@@ -453,51 +453,79 @@ Today connected three levels of the project that had previously been separate: C
 
 ### Objective
 
-Move the project-specific ESP-IDF code out of the general ESP32 learning repository and make the Remote Meat Thermometer repository the authoritative home for continued firmware development.
+Understand the ADS1115 configuration register well enough to choose safe initial settings, implement the first register-write path in the C++ driver, and relate the transmitted bytes to the I²C waveform.
 
 ### Progress
 
-I compared the two repositories and confirmed that the ESP32 learning project had already become thermometer-specific: it contained the ADS1115 component, GPIO8/GPIO9 I²C setup, address probing, and the temporary sleep behavior used while inspecting the transaction. Meanwhile, the Remote Meat Thermometer repository contained the project documentation but only a firmware placeholder.
+I first researched the electrical limits and conversion behavior that must guide the software configuration. With the ADS1115 powered from 3.3 V, an analog input must remain between approximately −0.3 V and 3.6 V as an absolute stress limit. The programmable-gain setting changes the converter's full-scale measurement range but does not permit the physical input to exceed the supply-related limits.
 
-I migrated the ESP-IDF project into `firmware/`, including the root CMake project, `main` component, ADS1115 component, public header, `.clangd` configuration, and firmware documentation. The CMake project name was changed from the generic `ESP32` name to `remote_meat_thermometer`.
+For the initial single-ended AIN0-to-GND measurement, I selected the ±4.096 V PGA range because it covers the intended 0–3.3 V signal. In single-ended mode, the useful positive output spans codes 0 through 32,767. A smaller PGA range would provide finer voltage resolution, but only when the signal is guaranteed to remain within that range; the ADS1115 does not automatically select the range.
 
-I kept the ESP32 repository intact as a learning-history and experimentation repository rather than deleting or rewriting it. Project-specific ADS1115 register access, ADC conversion, and temperature work should continue only in Remote Meat Thermometer so the two repositories do not develop conflicting copies.
+I selected single-shot operation at 8 samples per second and disabled the comparator. The low data rate prioritizes noise stability for the first measurement tests rather than conversion speed. I also reinforced that resolution is not the same as accuracy, and that the actual divider supply voltage must eventually be included in the thermistor-resistance calculation.
 
-I also established a reproducible configuration strategy. The generated `sdkconfig` remains ignored, while `firmware/sdkconfig.defaults` records the intentional 16 MB flash-size setting. On a clean local clone, selecting the `esp32s3` target and configuring or building the project will generate a local `sdkconfig` from ESP-IDF Kconfig definitions and the committed defaults.
+I expanded the ADS1115 C++ interface with strongly typed settings for the input multiplexer, PGA range, operating mode, data rate, and comparator queue. The public interface declares configuration-building and conversion-start operations, while the private register enumeration identifies the conversion (`0x00`), configuration (`0x01`), low-threshold (`0x02`), and high-threshold (`0x03`) registers. The method implementations remain in the `.cpp` file; the header contains the interface, enum definitions, constants, and declarations required by callers.
 
-The smaller board and module reference files were copied into `firmware/Datasheet/`. Three large manuals that exceeded the connected transfer limit remain preserved in the ESP32 repository and are linked from the new datasheet index rather than being silently omitted.
+The selected configuration produces the 16-bit word `0xC303`, or `1100 0011 0000 0011` in binary:
+
+- OS = `1`: start a single conversion
+- MUX = `100`: measure AIN0 relative to GND
+- PGA = `001`: ±4.096 V full-scale range
+- MODE = `1`: single-shot mode
+- DR = `000`: 8 samples per second
+- COMP_MODE = `0`: traditional comparator
+- COMP_POL = `0`: active-low
+- COMP_LAT = `0`: non-latching
+- COMP_QUE = `11`: comparator disabled
+
+I implemented a register-write helper that sends the register pointer followed by the 16-bit value in most-significant-byte-first order. Writing the initial configuration therefore transmits the three-byte payload `0x01, 0xC3, 0x03` through `i2c_master_transmit()` with the existing 100 ms timeout. The single-conversion method builds the selected word and writes it to the configuration register. I added and reviewed the code manually, then confirmed that the write path runs successfully.
+
+I also corrected my count of the clock pulses visible during the write. I²C transfers data in eight-bit bytes, and each byte is followed by a ninth ACK/NACK clock. The configuration write contains four byte frames on the wire: the slave address/write byte, register pointer, configuration MSB, and configuration LSB. It therefore uses 36 SCL pulses, not 29. If a separate address probe occurs immediately beforehand, that adds another nine pulses for a total of 45. START and STOP are SDA transitions and do not add clock pulses.
+
+On the oscilloscope, I observed SDA rising only partway to approximately 1.75 V immediately after several ACK/NACK bits, except around the address phase. The reason has not yet been established, so I recorded it as a signal-integrity observation rather than assuming it is normal behavior.
 
 ### Key Design Decisions
 
-- Treat `Remote-Meat-Thermometer/firmware` as the authoritative product firmware.
-- Retain `ESP32` as a sandbox for isolated learning exercises and historical commits.
-- Use the local repository clone as the working copy and GitHub as its remote, synchronized through pull and push rather than manual duplicate folders.
-- Commit `sdkconfig.defaults` for intentional shared defaults while ignoring generated `sdkconfig`.
-- Require a clean build, flash, and address-probe regression test from the migrated location before adding new ADS1115 features.
+- Use AIN0-to-GND, ±4.096 V PGA, single-shot operation, 8 SPS, and comparator-disabled mode for the first conversion tests.
+- Build configuration words from typed settings instead of scattering unexplained hexadecimal constants through the driver.
+- Keep register serialization inside a private helper that sends the pointer, MSB, and LSB in the ADS1115-required order.
+- Verify the configuration by reading it back before trusting conversion results.
+- Treat the partial SDA rise as unresolved until it is reproduced and measured more carefully.
+
+### Connection to the Thermometer Project
+
+This is the first step beyond detecting the ADS1115 address. The driver can now request a deliberate conversion configuration for the analog channel that will later receive the probe voltage-divider signal. Typed configuration fields make the electrical choices visible in the code and reduce the risk of changing unrelated register bits accidentally.
+
+The completed transmit confirms the register-write path, but it does not confirm that the conversion finished or that the analog result is correct. Those require configuration readback, conversion-ready checking, and a conversion-register read.
 
 ### What I Learned
 
-- A GitHub repository and its local clone are two synchronized locations for one codebase, not separate versions that should be edited independently.
-- ESP-IDF obtains configuration options from component Kconfig files and generates `sdkconfig` for the local project.
-- `sdkconfig.defaults` provides reproducible starting values without committing every generated configuration option.
-- Moving code at a working milestone is safer than maintaining the same driver in two repositories.
+- PGA selection controls digital full-scale range and resolution; it does not protect the ADC from excessive input voltage.
+- ADS1115 16-bit registers are addressed through an eight-bit pointer and transmitted most-significant byte first.
+- A successful `i2c_master_transmit()` means the write transaction completed, not that a single-shot conversion has finished.
+- Every transferred byte has eight data clocks followed by an ACK/NACK clock.
+- A configuration write of address plus three payload bytes produces 36 SCL pulses.
+- Header files expose the interface and required types, while the `.cpp` file contains the non-template method implementations.
 
 ### Open Questions and Risks
 
-- The migrated firmware structure is verified in GitHub but has not yet been built or flashed from its new `firmware/` location.
-- The local target must be set to `esp32s3` before the first clean build.
-- The large linked manuals are not physically duplicated in the thermometer repository.
-- Temporary analyzer-specific behavior in `main.cpp` should be reviewed before it becomes part of the permanent application flow.
+- Read the configuration register back and confirm it contains `0xC303`.
+- Determine how the driver will check the OS bit or otherwise wait for the 8 SPS single-shot conversion to complete.
+- Read the conversion register and validate the signed raw value.
+- Investigate the approximately 1.75 V partial SDA rise after ACK/NACK using repeatable captures and documented analyzer settings.
+- Check whether pull-up strength, bus capacitance, probe grounding, nearby interference, or measurement setup contributes to the waveform before drawing a conclusion.
+- No ADC voltage, thermistor resistance, calibration result, or temperature measurement was completed today.
+- The finalized register code still needs to be committed to the project repository after review.
 
 ### Next Steps
 
-1. Pull or clone the updated Remote Meat Thermometer repository locally.
-2. Open the `firmware/` directory as the ESP-IDF project in VS Code.
-3. Select the `esp32s3` target and allow ESP-IDF to generate the local `sdkconfig`.
-4. Build, flash, and confirm that the ADS1115 still acknowledges at `0x48`.
-5. Commit any migration fixes before implementing configuration-register access.
-6. Continue project-specific work only in the Remote Meat Thermometer repository.
+1. Implement a 16-bit register-read helper.
+2. Read back the configuration register and compare it with `0xC303`.
+3. Poll or check the OS bit until the single-shot conversion is ready.
+4. Read the conversion register and log the raw signed ADC code.
+5. Convert the raw code to voltage using the selected PGA range.
+6. Re-capture the complete write/read sequence and investigate the abnormal SDA level.
+7. Commit the reviewed driver changes before beginning thermistor conversion.
 
 ### Reflection
 
-This transition separates learning experiments from the actual product without discarding either history. The firmware has reached the point where its next changes—register configuration, conversions, and sensor processing—are meaningful project work. Moving now keeps that engineering history beside the requirements, hardware decisions, tests, and journal that explain why the code exists.
+Today changed the ADS1115 from a device that merely acknowledged its address into a device I could configure intentionally. The most valuable part was connecting the datasheet's register table to C++ types, the exact bytes sent over I²C, and the clock pulses visible on the oscilloscope. I also learned to separate a successful write from a verified conversion: the next stage must prove the stored configuration and returned ADC value rather than assuming they are correct.
