@@ -1,4 +1,6 @@
 #include "ads1115.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 //constructor and destructor
 Ads1115::Ads1115(std::uint8_t address)
@@ -14,6 +16,8 @@ Ads1115::~Ads1115()
 }
 
 //public functions
+
+// Helper function to read coversion
 std::uint16_t Ads1115::build_configuration(
     Mux mux,
     PgaRange pga_range,
@@ -155,6 +159,128 @@ esp_err_t Ads1115::read_raw(
     return ESP_OK;
 }
 
+
+float Ads1115::raw_to_voltage(
+    std::int16_t raw_value,
+    PgaRange pga_range
+) noexcept
+{
+    float lsb_voltage = 0.0f;
+
+    switch (pga_range) {
+        case PgaRange::Fsr6_144V:
+            lsb_voltage = 0.0001875f;
+            break;
+
+        case PgaRange::Fsr4_096V:
+            lsb_voltage = 0.000125f;
+            break;
+
+        case PgaRange::Fsr2_048V:
+            lsb_voltage = 0.0000625f;
+            break;
+
+        case PgaRange::Fsr1_024V:
+            lsb_voltage = 0.00003125f;
+            break;
+
+        case PgaRange::Fsr0_512V:
+            lsb_voltage = 0.000015625f;
+            break;
+
+        case PgaRange::Fsr0_256V:
+            lsb_voltage = 0.0000078125f;
+            break;
+    }
+
+    return static_cast<float>(raw_value) * lsb_voltage;
+}
+
+// Read Voltage from the ADC
+esp_err_t Ads1115::read_voltage(
+    Mux mux,
+    PgaRange pga_range,
+    DataRate data_rate,
+    float& voltage
+)
+{
+    esp_err_t result = start_single_conversion(
+        mux,
+        pga_range,
+        data_rate
+    );
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    constexpr int max_poll_attempts = 20;
+
+    for (int attempt = 0; attempt < max_poll_attempts; ++attempt) {
+        bool ready = false;
+
+        result = conversion_ready(ready);
+
+        if (result != ESP_OK) {
+            return result;
+        }
+
+        if (ready) {
+            std::int16_t raw_value = 0;
+
+            result = read_raw(raw_value);
+
+            if (result != ESP_OK) {
+                return result;
+            }
+
+            voltage = raw_to_voltage(raw_value, pga_range);
+            return ESP_OK;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    return ESP_ERR_TIMEOUT;
+}
+
+// Read Average Voltage from the ADC
+esp_err_t Ads1115::read_average_voltage(
+    Mux mux,
+    PgaRange pga_range,
+    DataRate data_rate,
+    std::size_t sample_count,
+    float& average_voltage
+)
+{
+    if (sample_count == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    float voltage_sum = 0.0f;
+
+    for (std::size_t sample = 0; sample < sample_count; ++sample) {
+        float voltage = 0.0f;
+
+        const esp_err_t result = read_voltage(
+            mux,
+            pga_range,
+            data_rate,
+            voltage
+        );
+
+        if (result != ESP_OK) {
+            return result;
+        }
+
+        voltage_sum += voltage;
+    }
+
+    average_voltage =
+        voltage_sum / static_cast<float>(sample_count);
+
+    return ESP_OK;
+}
 
 //private functions
 esp_err_t Ads1115::write_register(

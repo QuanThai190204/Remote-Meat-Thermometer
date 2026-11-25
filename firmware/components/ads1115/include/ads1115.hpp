@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-
+#include <cstddef>
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 
@@ -101,6 +101,28 @@ public:
     esp_err_t read_raw(
     std::int16_t& raw_value
     ) const;
+
+    static float raw_to_voltage(
+    std::int16_t raw_value,
+    PgaRange pga_range
+    ) noexcept;
+
+    //Read Voltage from the ADC
+    esp_err_t read_voltage(
+    Mux mux,
+    PgaRange pga_range,
+    DataRate data_rate,
+    float& voltage
+    );
+
+    // Read Average Voltage from the ADC
+    esp_err_t read_average_voltage(
+    Mux mux,
+    PgaRange pga_range,
+    DataRate data_rate,
+    std::size_t sample_count,
+    float& average_voltage
+    );
 
 private:
     //enums
