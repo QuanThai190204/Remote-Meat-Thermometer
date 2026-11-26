@@ -6,15 +6,17 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
+#include "ntc_thermistor.hpp"
 
 namespace {
 
+    // I2C configuration parameters
     constexpr char TAG[] = "MAIN";
 
     constexpr gpio_num_t I2C_SDA = GPIO_NUM_8;
     constexpr gpio_num_t I2C_SCL = GPIO_NUM_9;
 
+    //Configuration register parameters for ADS1115
     constexpr Ads1115::Mux input =
     Ads1115::Mux::Ain0ToGnd;
 
@@ -24,6 +26,7 @@ namespace {
     constexpr Ads1115::DataRate data_rate =
     Ads1115::DataRate::Sps8;
 
+    // Average voltage measurement parameters
     constexpr std::size_t sample_count = 8;
 
     const TickType_t measurement_period =
@@ -32,8 +35,14 @@ namespace {
     TickType_t last_wake_time =
     xTaskGetTickCount();
 
+    // Resistance to Voltage conversion parameters
+    constexpr float supply_voltage = 3.404125f;
+    constexpr float fixed_resistance = 10000.0f;
+
+
     extern "C" void app_main()
     {
+        // Master bus configuration
         i2c_master_bus_config_t bus_config{};
 
         bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
@@ -52,6 +61,7 @@ namespace {
         ESP_LOGI(TAG, "I2C master initialized");
 
         {
+            // Create an instance of the ADS1115 class
             Ads1115 adc;
 
             ESP_ERROR_CHECK(
@@ -64,7 +74,7 @@ namespace {
                 static_cast<unsigned>(adc.address())
             );
             
-                
+            // Testing if the device is present on the I2C bus
             const esp_err_t probe_result = adc.probe();
             if (probe_result == ESP_OK) {
             ESP_LOGI(
@@ -88,10 +98,11 @@ namespace {
                 );
             }
             
-            while (true){ 
+            // Getting average voltage reading from the ADC
+            //while (true){ 
                 float average_voltage = 0.0f;
 
-                const esp_err_t result = adc.read_average_voltage(
+                const esp_err_t resultAvgVol = adc.read_average_voltage(
                     input,
                     pga_range,
                     data_rate,
@@ -99,7 +110,7 @@ namespace {
                     average_voltage
                 );
 
-                if (result == ESP_OK) {
+                if (resultAvgVol == ESP_OK) {
                     ESP_LOGI(
                         TAG,
                         "Average of %u samples: %.6f V",
@@ -110,7 +121,7 @@ namespace {
                     ESP_LOGE(
                         TAG,
                         "Failed to read average voltage: %s",
-                        esp_err_to_name(result)
+                        esp_err_to_name(resultAvgVol)
                     );
                 }
 
@@ -118,11 +129,28 @@ namespace {
                     &last_wake_time,
                     measurement_period
                 );
-            }
+            //} // End of while loop
             
+            //NTC Thermistor object
+            NtcThermistor ntc(
+                supply_voltage,
+                fixed_resistance
+            );
             
-            
+            float resistance = 0.0f;
 
+            const esp_err_t resultResistance = ntc.voltage_to_resistance(
+                supply_voltage / 2.0f,
+                resistance
+            );
+
+            if (resultResistance == ESP_OK) {
+                ESP_LOGI(
+                    TAG,
+                    "Calculated resistance: %.2f ohms",
+                    static_cast<double>(resistance)
+                );
+            }
         }   
 
         ESP_ERROR_CHECK(

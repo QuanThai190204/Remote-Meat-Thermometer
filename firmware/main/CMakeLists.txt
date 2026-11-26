@@ -7,4 +7,5 @@ idf_component_register(SRCS "main.cpp"
                                     esp_common
                                     esp_hw_support
                                     esp_timer
-                                    freertos)
+                                    freertos
+                                    ntc_thermistor)
