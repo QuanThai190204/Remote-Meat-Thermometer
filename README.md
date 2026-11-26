@@ -24,7 +24,7 @@ The NTC probe changes resistance with temperature. A fixed resistor converts thi
 
 - Freenove ESP32-S3-WROOM Board Lite
 - ADS1115 16-bit external ADC breakout
-- NTC food-temperature probe with detachable connector
+- ThermoPro TP16 NTC food-temperature probe with detachable connector; electrical characterization pending
 - Matching female probe jack
 - Breadboard and jumper wires
 - Fixed divider resistor, value to be selected from measurements
@@ -67,7 +67,7 @@ The ESP-IDF C++ application now configures the ADS1115, polls conversion readine
 
 ## Important Limitations
 
-- The probe resistance curve has not yet been characterized.
+- The ThermoPro TP16 probe resistance curve has not yet been characterized, and no usable R25, Beta, Steinhart–Hart, or resistance-table data has been identified.
 - The fixed-resistor value has not yet been finalized.
 - ADS1115 register access and voltage acquisition are verified, but the provisional `3.404125 V` divider-supply estimate has not been confirmed with a multimeter.
 - Temperature accuracy and operating range have not yet been validated.

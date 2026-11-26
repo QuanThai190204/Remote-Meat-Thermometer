@@ -104,13 +104,26 @@ Before connecting USB power:
 
 On November 23, 2026, the initial digital connection was physically tested with GPIO8 connected to SDA, GPIO9 to SCL, 3.3 V to VDD, a shared ground, and ADDR tied to GND.
 
-The ESP-IDF address probe received an acknowledgment from the ADS1115 at seven-bit address `0x48`. A logic-analyzer capture also showed the address transfer and ACK at approximately the configured 100 kHz bus rate. This verifies the power and I²C path only; ADS1115 register access, analog-channel wiring, ADC conversion, and the NTC measurement circuit remain unverified.
+The ESP-IDF address probe received an acknowledgment from the ADS1115 at seven-bit address `0x48`. A logic-analyzer capture also showed the address transfer and ACK at approximately the configured 100 kHz bus rate. Subsequent firmware work verified ADS1115 register access, single-shot conversion, signed raw-code reading, voltage conversion, and eight-sample averaging. The NTC voltage divider and probe calibration remain unverified.
+
+## Probe Identification and Characterization Plan
+
+The available probe is the NTC probe supplied with a ThermoPro TP16 thermometer; eBasic sells a compatible replacement. Available product information does not provide a verified nominal resistance, Beta value, Steinhart–Hart coefficients, resistance table, or tolerance, so firmware must not assume a generic 10 kΩ or 100 kΩ curve.
+
+The planned characterization method is:
+
+1. Disconnect the probe from all powered circuitry and measure its resistance directly with a multimeter.
+2. Place the probe and a trusted reference thermometer close together in a stirred water bath, away from the container walls and bottom.
+3. Record synchronized temperature-resistance pairs at seven to ten well-spaced stable temperatures across the intended operating range.
+4. Take three to five repeat readings at each stable point to estimate repeatability.
+5. Fit Steinhart–Hart coefficients with least-squares regression and validate the fitted model against measurements not used during fitting.
+
+An ice-water bath can provide a point near 0°C while ice remains present and the mixture is stirred. During cooling-water measurements, readings must remain paired in time because the probe and reference thermometer may have different response delays. No characterization measurements have yet been completed.
 
 ## Unresolved Design Parameters
 
 - Exact probe nominal resistance and resistance curve
 - Fixed-resistor value
-- ADS1115 gain and data-rate configuration
 - Filtering requirements
 - Connector strain relief and enclosure design
 - Protection against electrostatic discharge and accidental overvoltage

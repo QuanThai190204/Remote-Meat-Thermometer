@@ -595,3 +595,72 @@ The firmware now covers the path from an analog voltage at AIN0 to a periodicall
 
 Today moved the firmware from individual ADS1115 register operations to a repeatable measurement pipeline. The most useful change in my understanding was seeing how data rate, averaging, and task timing interact: a measurement period is a scheduling decision that must account for the time required to collect the samples. Separating voltage acquisition from thermistor calculations also made the path toward temperature measurement clearer without claiming results that the unavailable probe cannot yet provide.
 
+---
+
+## Day 10 — November 26, 2026
+
+### Objective
+
+Define a defensible method for characterizing the actual food probe before implementing temperature conversion, and begin studying the FreeRTOS concepts that will later structure the thermometer firmware.
+
+### Progress
+
+I identified the probe currently available to me as the probe supplied with a ThermoPro TP16 thermometer. eBasic sells a compatible replacement, but the available product information did not provide the electrical data required by the firmware: nominal resistance at 25°C, Beta value, Steinhart–Hart coefficients, resistance table, or tolerance. The listings describe an NTC probe and provide an approximate operating range and product-level accuracy claim, but those values are not enough to calculate temperature from resistance. I therefore cannot safely assume that this probe is a standard 10 kΩ or 100 kΩ thermistor.
+
+I reviewed how to measure the isolated probe directly with a multimeter. In resistance mode, the meter applies a small internal test stimulus, measures the response, and calculates resistance using Ohm's law. The probe must be disconnected from the powered circuit; one meter lead connects to each probe wire. Because the thermistor is not polarized, swapping the red and black meter leads does not change the resistance result.
+
+I then developed a calibration approach using a stirred water bath with the probe and a trusted reference thermometer positioned close together but away from the container walls and bottom. An ice-water bath can remain close to 0°C while sufficient ice is still present and the mixture is stirred. For warmer water that is cooling, temperature and resistance must be recorded as synchronized pairs. Averaging several resistance readings is appropriate only when the bath temperature is stable; otherwise sensor response lag can pair a resistance value with the wrong reference temperature.
+
+Three accurate temperature-resistance pairs are mathematically sufficient to solve the three Steinhart–Hart coefficients exactly. However, an exact three-point solution is sensitive to measurement error. With more than three points, the system becomes overdetermined and the coefficients can be fitted by least squares to reduce total error. A practical first plan is seven to ten well-spaced stable temperatures across the intended range—for example 0, 20, 35, 50, 65, 80, and 95°C—with three to five repeated readings at each point. One hundred distinct pairs could improve the fit if every pair is accurate and well distributed, but it is usually less useful than a smaller, carefully controlled dataset.
+
+While the thermometer work is waiting for measurement equipment and probe characterization, I began a structured FreeRTOS review using the separate `QuanThai190204/ESP32` repository as a learning sandbox. The planned sequence covers tasks and scheduling, delays, priorities, queues, synchronization, task notifications, event groups, timers, interrupts, reliability, multicore behavior, power management, and finally the thermometer's task architecture.
+
+I completed the first topic on the scheduler and task states. I distinguished Running, Ready, Blocked, and Suspended tasks and corrected the transition after a delay expires: a task moves from Blocked to Ready, then runs only if the scheduler selects it. I also confirmed that a continuously running high-priority task that never blocks or yields can starve lower-priority tasks. The next topic—task creation and lifetime—was introduced, but I have not yet completed its exercises or added new FreeRTOS experiment code.
+
+### Key Design Decisions
+
+- Characterize the actual ThermoPro TP16 probe rather than assuming a generic thermistor specification.
+- Fit Steinhart–Hart coefficients from more than three calibration points using regression instead of relying on an exact three-point solution.
+- Begin with seven to ten well-spaced stable temperatures and repeated measurements at each point.
+- Record synchronized reference-temperature and resistance pairs whenever the bath temperature is changing.
+- Use the separate `ESP32` repository for focused FreeRTOS experiments before transferring proven patterns into the thermometer firmware.
+
+### Connection to the Thermometer Project
+
+Probe characterization is now the main prerequisite for the resistance-to-temperature stage. The existing ADS1115 path can measure divider voltage, but accurate temperature conversion still depends on independently measured probe behavior, the actual fixed-resistor value, and the divider supply voltage.
+
+The FreeRTOS study supports the later software architecture. A sensor task will need to block between acquisition periods so other tasks can run, and its priority must be chosen without starving display, communication, alarm, or logging work. The learning repository provides a safe place to test those behaviors without destabilizing the working ADC code.
+
+### What I Learned
+
+- Product temperature range and accuracy claims do not replace the thermistor's electrical resistance model.
+- A multimeter measures resistance by applying a known internal stimulus and using the measured electrical response.
+- Calibration data must pair resistance with the reference temperature at the same moment.
+- Three points can solve three Steinhart–Hart coefficients, but additional accurate points allow a more robust least-squares fit.
+- Calibration-point quality, stability, and distribution matter more than collecting a large number of uncontrolled readings.
+- In FreeRTOS, Ready means eligible to run, not currently executing.
+- A delay moves a task to Blocked; expiry returns it to Ready.
+- Priority does not create processor time for lower-priority tasks if a higher-priority task never blocks or yields.
+
+### Open Questions and Risks
+
+- The TP16-compatible probe's nominal resistance, tolerance, and resistance curve remain unknown.
+- No resistance or calibration-bath measurements were performed today.
+- The accuracy and calibration status of the reference thermometer must be considered.
+- Probe and reference-sensor response times may differ, especially while water is cooling.
+- The final calibration temperature range should reflect actual cooking use rather than only the convenient 0–100°C water range.
+- FreeRTOS task-creation and lifetime exercises are still incomplete, and no scheduler experiment has yet been committed.
+
+### Next Steps
+
+1. Measure the disconnected probe at room temperature with a multimeter.
+2. Verify the divider supply voltage and actual fixed-resistor resistance.
+3. Prepare a stirred-bath procedure and record stable, synchronized temperature-resistance pairs.
+4. Fit Steinhart–Hart coefficients by least squares and validate them against measurements not used for fitting.
+5. Continue the FreeRTOS task-creation lesson in the `ESP32` repository, then test delays and scheduling behavior on the ESP32-S3.
+6. Transfer only verified FreeRTOS patterns into the thermometer firmware when the task architecture requires them.
+
+### Reflection
+
+Today clarified that the missing probe datasheet is not a dead end, but it changes the work from looking up constants to designing a careful characterization experiment. I also saw a connection between measurement quality and software design: both require controlling timing and state instead of assuming that values observed at different moments belong together. Beginning FreeRTOS with task states gave me a stronger foundation for deciding how future sensor and communication tasks should share the processor.
+
