@@ -30,7 +30,7 @@ These requirements describe the current direction of the project. Numerical perf
 
 ## Performance Targets to Determine
 
-- Required cooking-temperature range
+- Validate at least the common 125–205°F cooking region, with particular focus on 155–160°F; final supported limits remain to be confirmed
 - Acceptable temperature error
 - Update interval and response time
 - Maximum supported cable length

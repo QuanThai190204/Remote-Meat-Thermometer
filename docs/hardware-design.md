@@ -31,8 +31,8 @@ The first prototype uses one NTC probe channel. GPIO8 and GPIO9 are assigned to 
                 ^                             ^
                 |                             |
         Fixed precision resistor       Probe terminal 1
-        Value to be selected            Tip/red only if
-        after probe measurement         verified by continuity
+        18 kΩ, 1% candidate              Tip/red only if
+        pending divider test             verified by continuity
                 |
                 |
                3V3
@@ -70,7 +70,7 @@ Use one connected five-hole breadboard row as the measurement junction. The row 
 - **Probe terminal 1 → shared junction.**
 - **ADS1115 `A0` → shared junction.**
 
-The resistor value is not yet finalized. A 10 kΩ or 100 kΩ part may become appropriate depending on the actual probe, but the value will be selected from resistance measurements and the desired cooking-temperature range rather than from an unverified product assumption.
+The current candidate is an `18 kΩ, 1%` resistor. The preliminary fitted probe resistance is approximately 18.9 kΩ at 155°F and 17.2 kΩ at 160°F, placing the divider near half supply in the primary cooking range. This value is not final until the physical resistor, supply voltage, ADC readings, and high-temperature behavior are verified.
 
 ### 3. Probe Return Path
 
@@ -106,27 +106,47 @@ On November 23, 2026, the initial digital connection was physically tested with 
 
 The ESP-IDF address probe received an acknowledgment from the ADS1115 at seven-bit address `0x48`. A logic-analyzer capture also showed the address transfer and ACK at approximately the configured 100 kHz bus rate. Subsequent firmware work verified ADS1115 register access, single-shot conversion, signed raw-code reading, voltage conversion, and eight-sample averaging. The NTC voltage divider and probe calibration remain unverified.
 
-## Probe Identification and Characterization Plan
+## Preliminary Probe Characterization
 
-The available probe is the NTC probe supplied with a ThermoPro TP16 thermometer; eBasic sells a compatible replacement. Available product information does not provide a verified nominal resistance, Beta value, Steinhart–Hart coefficients, resistance table, or tolerance, so firmware must not assume a generic 10 kΩ or 100 kΩ curve.
+The available probe is the NTC probe supplied with a ThermoPro TP16 thermometer; eBasic sells a compatible replacement. Because no verified electrical curve was available, the probe was measured directly.
 
-The planned characterization method is:
+A room-temperature measurement of `116.3 kΩ` at approximately 21–22°C is consistent with a probable 100 kΩ-at-25°C NTC, but it does not by itself prove the nominal value, Beta coefficient, or tolerance.
 
-1. Disconnect the probe from all powered circuitry and measure its resistance directly with a multimeter.
-2. Place the probe and a trusted reference thermometer close together in a stirred water bath, away from the container walls and bottom.
-3. Record synchronized temperature-resistance pairs at seven to ten well-spaced stable temperatures across the intended operating range.
-4. Take three to five repeat readings at each stable point to estimate repeatability.
-5. Fit Steinhart–Hart coefficients with least-squares regression and validate the fitted model against measurements not used during fitting.
+Fifty temperature-resistance pairs were collected across `35.8–197.8°F` (`2.1–92.1°C`). The preliminary model uses:
 
-An ice-water bath can provide a point near 0°C while ice remains present and the mixture is stirred. During cooling-water measurements, readings must remain paired in time because the probe and reference thermometer may have different response delays. No characterization measurements have yet been completed.
+`1 / T = A + B ln(R) + C[ln(R)]³`
+
+with `T` in kelvin and `R` in ohms. One inconsistent pair, `135.3°F → 29.12 kΩ`, was excluded from the cleaned least-squares fit pending recheck. The resulting preliminary coefficients are:
+
+- `A = 6.97027656353 × 10⁻⁴`
+- `B = 2.17168839193 × 10⁻⁴`
+- `C = 9.67343541735 × 10⁻⁸`
+
+The cleaned fit has a mean absolute residual of `0.080°C`, RMS residual of `0.106°C`, and maximum residual of `0.359°C` against the fitting data. These are fit residuals, not a validated end-to-end accuracy specification. The measured range is the current interpolation region; calculations outside it are extrapolations.
+
+### Divider candidate
+
+The primary use is 155–160°F, with secondary use around 125–130°F and occasional use near 205°F. An `18 kΩ, 1%` fixed resistor is the leading candidate because it approximately matches the fitted NTC resistance in the primary range.
+
+Using the provisional `3.404 V` supply estimate:
+
+| Temperature | Fitted NTC resistance | Predicted divider voltage |
+|---:|---:|---:|
+| 125°F | 34.8 kΩ | 2.244 V |
+| 130°F | 31.3 kΩ | 2.162 V |
+| 155°F | 18.9 kΩ | 1.746 V |
+| 160°F | 17.2 kΩ | 1.664 V |
+| 205°F | 7.65 kΩ | 1.015 V |
+
+The 205°F point lies slightly beyond the measured maximum and must be validated. The cleaned dataset should be preserved as CSV, the flagged measurement should be rechecked, and independent points should be used before these coefficients are treated as final.
 
 ## Unresolved Design Parameters
 
-- Exact probe nominal resistance and resistance curve
-- Fixed-resistor value
+- Confirmed nominal resistance, tolerance, and independently validated resistance curve
+- Final fixed-resistor value after physical divider testing
 - Filtering requirements
 - Connector strain relief and enclosure design
 - Protection against electrostatic discharge and accidental overvoltage
 
-No final temperature claims should be made until the probe has been characterized against known reference temperatures.
+No final accuracy claim should be made until the preliminary model has been checked against independent reference measurements and the complete divider/ADC signal chain.
 
