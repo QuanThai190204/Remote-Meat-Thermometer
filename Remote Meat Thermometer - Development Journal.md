@@ -781,3 +781,121 @@ The FreeRTOS work supplies the design vocabulary for separating sensor acquisiti
 
 Today turned the probe characterization plan into an actual dataset and a preliminary mathematical model. The main improvement in my reasoning was learning to distinguish a close fit from independently proven accuracy: small residuals are encouraging, but they do not remove reference-sensor error, transcription risk, or extrapolation uncertainty. The FreeRTOS study reinforced the same engineering habit—choose mechanisms based on their exact behavior and verify them before adding complexity to the main firmware.
 
+---
+
+## Day 12 — December 1, 2026
+
+### Objective
+
+Complete the first end-to-end temperature-measurement path, add basic probe-fault classification, validate the thermistor conversion against real readings, and define the first FreeRTOS task architecture without adding concurrency prematurely.
+
+### Progress
+
+#### Updated calibration model
+
+I extended the probe dataset with seven higher-temperature measurements at 196.4, 199.3, 201.2, 203.3, 206.6, 207.4, and 210.8°F. This expanded the measured range to 35.8–210.8°F and brought the occasional 205°F smoking use case inside the measured range.
+
+The fit continued to exclude the inconsistent `135.3°F → 29.12 kΩ` pair. The updated Steinhart–Hart coefficients used by the firmware are:
+
+- `A = 6.91185836322301 × 10⁻⁴`
+- `B = 2.17972892122434 × 10⁻⁴`
+- `C = 9.45272223707700 × 10⁻⁸`
+
+The updated fit produced a mean absolute residual of `0.089°C`, RMS residual of `0.122°C`, and maximum residual of `0.415°C` against the calibration data. These remain fit residuals rather than an independently verified system-accuracy specification.
+
+I accepted a nominal 22 kΩ divider resistor as a practical choice. It places the divider midpoint near 147.4°F, reasonably close to the main 155–160°F cooking region while preserving useful range toward higher temperatures. The firmware currently uses `22190 Ω` as a provisional constant, not as a confirmed multimeter measurement of the installed resistor. The supply remains the earlier provisional `3.404125 V` value.
+
+#### Resistance-to-temperature implementation
+
+The `NtcThermistor` component now exposes:
+
+- `voltage_to_resistance(float voltage, float& resistance_ohms)`
+- `resistance_to_temperature(float resistance_ohms, float& temperature_celsius)`
+- `detect_probe_status(float voltage)`
+
+The temperature conversion validates that resistance is finite and greater than zero, calculates `ln(R)` with resistance in ohms, evaluates the three-coefficient Steinhart–Hart equation, converts kelvin to Celsius, and returns ESP-IDF error codes for invalid arguments or calculated states.
+
+I checked the conversion with several resistance values:
+
+| Resistance | Calculated temperature | Reference/result |
+|---:|---:|---|
+| 14.40 kΩ | 76.3°C / 169.3°F | Calculation check |
+| 147.6 kΩ | 17.13°C / 62.84°F | Reference reading 62.6°F; difference 0.24°F |
+| 12.25 kΩ | 81.22°C / 178.20°F | Reference reading 178.9°F; difference 0.70°F |
+
+The two comparisons were close enough to continue with the current model, but they do not replace controlled independent validation.
+
+I then connected the complete measurement chain: ADS1115 averaged voltage, voltage-to-resistance conversion, and resistance-to-temperature conversion. The live NTC measurement produced sensible changing temperatures and was accepted as working for the current development stage. An earlier floating-AIN0 test produced `0.927297 V → 8307.69 Ω → 93.44°C`; the calculation was internally consistent, but the physical reading was invalid because AIN0 was not connected to a defined signal. This reinforced that valid mathematics cannot correct an electrically floating input.
+
+#### Probe-fault detection
+
+I added `ProbeStatus` with four states:
+
+- `Normal`
+- `ShortCircuit`
+- `OpenCircuit`
+- `InvalidReading`
+
+The committed implementation classifies a non-finite voltage as `InvalidReading`, a voltage below `0.05 V` as `ShortCircuit`, and a voltage above `3.354125 V` as `OpenCircuit`. Values between those thresholds are treated as `Normal`. Fault classification occurs before resistance and temperature conversion, preventing an obviously disconnected or shorted probe from being reported as a valid temperature.
+
+I also separated software detection from electrical protection. The detection code reports the observed condition; it does not prevent the circuit condition. With the assumed 22.19 kΩ series resistor and 3.404125 V supply, a probe-side short would be limited to approximately `153 µA`, with about `0.52 mW` dissipated in the resistor. I confirmed that the initial fault detection was complete enough to continue, while debounce or persistence filtering was deferred.
+
+#### Initial FreeRTOS architecture
+
+After reviewing the FreeRTOS concepts studied earlier, I evaluated a two-task stepping stone for the thermometer:
+
+- A sensor task, proposed at priority 5, would own the ADS1115 read, fault detection, resistance conversion, and temperature conversion. It would run every two seconds using `xTaskDelayUntil()`.
+- A monitor task, proposed at priority 2, would block waiting for completed readings and log them.
+- A one-item latest-reading queue would carry a `TemperatureReading` value containing voltage, resistance, Celsius temperature, probe status, and conversion result. Overwriting the single slot would keep the newest reading without building an obsolete backlog.
+
+I considered using `configASSERT()` when queue or task creation fails. For now, I decided to retain explicit creation-failure checks and cleanup rather than changing the startup policy during the same step. The proposed tasks and queue were reviewed but were not implemented or tested today.
+
+### Key Design Decisions
+
+- Use the updated high-temperature Steinhart–Hart coefficients in the thermistor component.
+- Treat `22190 Ω` and `3.404125 V` as provisional constants until independently measured.
+- Detect electrical probe faults before attempting resistance or temperature conversion.
+- Keep software fault reporting separate from hardware current limiting and protection.
+- Introduce FreeRTOS through a minimal two-task, one-queue architecture rather than splitting the application into many tasks immediately.
+- Defer changing startup failures to `configASSERT()`; preserve explicit checks and cleanup for the next implementation step.
+
+### Connection to the Thermometer Project
+
+The project now has a working first version of the complete sensing pipeline:
+
+`NTC divider → ADS1115 voltage → resistance → temperature → probe status → serial log`
+
+This is the first point where the firmware can report a live temperature rather than only voltage or resistance. The next architectural step is to move this proven sequential logic into a sensor task and publish complete readings to a separate consumer without changing the underlying measurement calculations.
+
+### What I Learned
+
+- Expanding calibration measurements to the upper use range reduces dependence on extrapolation.
+- Steinhart–Hart input units matter: the implemented coefficients expect resistance in ohms and temperature is calculated in kelvin before conversion to Celsius.
+- A floating ADC input can produce a believable but physically meaningless result.
+- Fault thresholds should be checked before mathematical conversion so open and short circuits are not reported as temperatures.
+- Software detection reports a hardware condition; resistor sizing and circuit design provide electrical protection.
+- A one-item queue is useful when consumers need the newest sensor state rather than every historical sample.
+- Task creation policy is a system-level reliability decision; assertions and recoverable cleanup have different consequences.
+
+### Open Questions and Risks
+
+- Measure the real fixed resistor rather than relying on the provisional `22190 Ω` constant.
+- Confirm the divider supply voltage with an independent multimeter.
+- Repeat controlled validation against a trusted reference thermometer across the measured range.
+- Revisit the strict `< 0.05 V` and `> 3.354125 V` thresholds after observing noise and real connector behavior.
+- Decide whether fault status must persist across several samples before raising an alarm.
+- The two-task architecture, queue behavior, priorities, stack sizes, and creation-failure paths remain untested.
+
+### Next Steps
+
+1. Implement the proposed `TemperatureReading` structure and one-item queue.
+2. Move the working measurement pipeline into a periodic sensor task.
+3. Add a blocking monitor task that receives and logs the latest reading.
+4. Test normal, disconnected, near-ground, and conversion-error paths at the two-second cadence.
+5. Measure the physical divider resistor and supply voltage, then update the constants.
+6. Add controlled validation and fault-persistence logic before stating an accuracy or reliability specification.
+
+### Reflection
+
+Today connected the earlier calibration work to the actual firmware and produced the first working live-temperature path. The most important lesson was that a plausible numerical output is not automatically a valid sensor measurement: the floating-input test passed every formula while representing no real temperature. Adding fault classification and planning a small FreeRTOS architecture made the next stage clearer without hiding untested concurrency behind the successful sequential prototype.
+
