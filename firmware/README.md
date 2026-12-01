@@ -42,6 +42,6 @@ Measure the actual divider supply and fixed resistor, connect the NTC voltage di
 
 ## Configuration and `sdkconfig`
 
-The committed `sdkconfig.defaults` stores intentional shared defaults, including the 16 MB flash size. Run `idf.py set-target esp32s3` once in a clean clone, then configure or build the project. ESP-IDF generates `firmware/sdkconfig` locally from Kconfig and these defaults. The generated file is ignored because it contains many environment- and tool-version-derived options.
+The committed `sdkconfig.defaults` stores intentional shared defaults, including the 16 MB flash size. From the `firmware/` directory, run `idf.py set-target esp32s3` once in a clean clone, then configure or build the project. Running this command from the repository root fails because the ESP-IDF `CMakeLists.txt` is in `firmware/`. ESP-IDF generates `sdkconfig` in that project directory from Kconfig and these defaults. The generated file is ignored because it contains many environment- and tool-version-derived options.
 
 The VS Code ESP-IDF extension uses the `firmware/` directory as the project root and reads the generated `sdkconfig` there. It can open the same configuration through **ESP-IDF: SDK Configuration Editor (menuconfig)**.
