@@ -99,7 +99,7 @@ namespace {
             }
             
             // Getting average voltage reading from the ADC
-            //while (true){ 
+            while (true){ 
                 float average_voltage = 0.0f;
 
                 const esp_err_t resultAvgVol = adc.read_average_voltage(
@@ -125,32 +125,69 @@ namespace {
                     );
                 }
 
+                //NTC Thermistor object
+                NtcThermistor ntc;
+
+                // Probe-fault detection
+                const auto probe_status =
+                    ntc.detect_probe_status(average_voltage);
+
+                if (probe_status == NtcThermistor::ProbeStatus::Normal)
+                {
+                    float resistance = 0.0f;
+
+                    // Convert average voltage to resistance
+                    const esp_err_t resultResistance = ntc.voltage_to_resistance(
+                        average_voltage,
+                        resistance
+                    );
+
+                    if (resultResistance == ESP_OK) {
+                        ESP_LOGI(
+                            TAG,
+                            "Calculated resistance: %.2f ohms",
+                            static_cast<double>(resistance)
+                        );
+                        
+                        // Convert resistance to temperature
+                        float temperature_celsius = 0.0f;
+
+                        const esp_err_t resultTemp = ntc.resistance_to_temperature(
+                            resistance,
+                            temperature_celsius
+                        );
+
+                        if (resultTemp == ESP_OK) {
+                            ESP_LOGI(
+                                TAG,
+                                "Calculated temperature: %.2f °C",
+                                static_cast<double>(temperature_celsius)
+                            );
+                        } else {
+                            ESP_LOGE(
+                                TAG,
+                                "Failed to convert resistance to temperature: %s",
+                                esp_err_to_name(resultTemp)
+                            );
+                        }
+                    }
+                }  else {
+                    ESP_LOGW(
+                        TAG,
+                        "Probe status: %s",
+                        (probe_status == NtcThermistor::ProbeStatus::ShortCircuit) ? "Short Circuit" :
+                        (probe_status == NtcThermistor::ProbeStatus::OpenCircuit) ? "Open Circuit" :
+                        (probe_status == NtcThermistor::ProbeStatus::InvalidReading) ? "Invalid Reading" : "Unknown"
+                    );
+                }
+
                 xTaskDelayUntil(
                     &last_wake_time,
                     measurement_period
                 );
-            //} // End of while loop
+            } // End of while loop
             
-            //NTC Thermistor object
-            NtcThermistor ntc(
-                supply_voltage,
-                fixed_resistance
-            );
             
-            float resistance = 0.0f;
-
-            const esp_err_t resultResistance = ntc.voltage_to_resistance(
-                supply_voltage / 2.0f,
-                resistance
-            );
-
-            if (resultResistance == ESP_OK) {
-                ESP_LOGI(
-                    TAG,
-                    "Calculated resistance: %.2f ohms",
-                    static_cast<double>(resistance)
-                );
-            }
         }   
 
         ESP_ERROR_CHECK(
