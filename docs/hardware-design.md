@@ -31,7 +31,7 @@ The first prototype uses one NTC probe channel. GPIO8 and GPIO9 are assigned to 
                 ^                             ^
                 |                             |
         Fixed precision resistor       Probe terminal 1
-        18 kΩ, 1% candidate              Tip/red only if
+        22 kΩ nominal candidate              Tip/red only if
         pending divider test             verified by continuity
                 |
                 |
@@ -70,7 +70,7 @@ Use one connected five-hole breadboard row as the measurement junction. The row 
 - **Probe terminal 1 → shared junction.**
 - **ADS1115 `A0` → shared junction.**
 
-The current candidate is an `18 kΩ, 1%` resistor. The preliminary fitted probe resistance is approximately 18.9 kΩ at 155°F and 17.2 kΩ at 160°F, placing the divider near half supply in the primary cooking range. This value is not final until the physical resistor, supply voltage, ADC readings, and high-temperature behavior are verified.
+The current nominal choice is `22 kΩ`. It places the divider midpoint near 147.4°F, reasonably close to the primary 155–160°F region while retaining useful sensitivity toward higher cooking temperatures. The firmware currently uses `22190 Ω` as a provisional constant; that number is not documented as a physical multimeter measurement and must be replaced with the actual installed-resistor value.
 
 ### 3. Probe Return Path
 
@@ -112,38 +112,31 @@ The available probe is the NTC probe supplied with a ThermoPro TP16 thermometer;
 
 A room-temperature measurement of `116.3 kΩ` at approximately 21–22°C is consistent with a probable 100 kΩ-at-25°C NTC, but it does not by itself prove the nominal value, Beta coefficient, or tolerance.
 
-Fifty temperature-resistance pairs were collected across `35.8–197.8°F` (`2.1–92.1°C`). The preliminary model uses:
+An initial set of temperature-resistance pairs was collected across `35.8–197.8°F`. Seven additional high-temperature measurements extended the measured range to `210.8°F` (`99.3°C`). The preliminary model uses:
 
 `1 / T = A + B ln(R) + C[ln(R)]³`
 
 with `T` in kelvin and `R` in ohms. One inconsistent pair, `135.3°F → 29.12 kΩ`, was excluded from the cleaned least-squares fit pending recheck. The resulting preliminary coefficients are:
 
-- `A = 6.97027656353 × 10⁻⁴`
-- `B = 2.17168839193 × 10⁻⁴`
-- `C = 9.67343541735 × 10⁻⁸`
+- `A = 6.91185836322301 × 10⁻⁴`
+- `B = 2.17972892122434 × 10⁻⁴`
+- `C = 9.45272223707700 × 10⁻⁸`
 
-The cleaned fit has a mean absolute residual of `0.080°C`, RMS residual of `0.106°C`, and maximum residual of `0.359°C` against the fitting data. These are fit residuals, not a validated end-to-end accuracy specification. The measured range is the current interpolation region; calculations outside it are extrapolations.
+The updated fit has a mean absolute residual of `0.089°C`, RMS residual of `0.122°C`, and maximum residual of `0.415°C` against the calibration data. These are fit residuals, not a validated end-to-end accuracy specification. The measured 35.8–210.8°F range is the current interpolation region.
 
-### Divider candidate
+### Divider and fault-detection status
 
-The primary use is 155–160°F, with secondary use around 125–130°F and occasional use near 205°F. An `18 kΩ, 1%` fixed resistor is the leading candidate because it approximately matches the fitted NTC resistance in the primary range.
+The nominal fixed-resistor choice is now `22 kΩ`; the firmware uses `22190 Ω` provisionally and still requires a physical measurement. The divider supply is also provisionally represented as `3.404125 V`.
 
-Using the provisional `3.404 V` supply estimate:
+The live chain from ADS1115 voltage through resistance and Steinhart–Hart temperature conversion has been exercised with the connected NTC probe. Basic software classification currently treats voltages below `0.05 V` as a short circuit and voltages above `3.354125 V` as an open circuit; non-finite values are invalid. These thresholds report likely conditions but do not provide electrical protection.
 
-| Temperature | Fitted NTC resistance | Predicted divider voltage |
-|---:|---:|---:|
-| 125°F | 34.8 kΩ | 2.244 V |
-| 130°F | 31.3 kΩ | 2.162 V |
-| 155°F | 18.9 kΩ | 1.746 V |
-| 160°F | 17.2 kΩ | 1.664 V |
-| 205°F | 7.65 kΩ | 1.015 V |
-
-The 205°F point lies slightly beyond the measured maximum and must be validated. The cleaned dataset should be preserved as CSV, the flagged measurement should be rechecked, and independent points should be used before these coefficients are treated as final.
+With the assumed `22.19 kΩ` resistor and `3.404125 V` supply, a probe-side short would be limited to approximately `153 µA`, and the resistor would dissipate about `0.52 mW`. Real component values and fault thresholds still require measurement under representative conditions.
 
 ## Unresolved Design Parameters
 
 - Confirmed nominal resistance, tolerance, and independently validated resistance curve
-- Final fixed-resistor value after physical divider testing
+- Measured fixed-resistor and divider-supply values
+- Fault-threshold persistence or hysteresis
 - Filtering requirements
 - Connector strain relief and enclosure design
 - Protection against electrostatic discharge and accidental overvoltage
