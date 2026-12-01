@@ -37,7 +37,7 @@ namespace {
 
     // Resistance to Voltage conversion parameters
     constexpr float supply_voltage = 3.404125f;
-    constexpr float fixed_resistance = 10000.0f;
+    constexpr float fixed_resistance = 22190.0f;
 
 
     extern "C" void app_main()
