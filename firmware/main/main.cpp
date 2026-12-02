@@ -8,13 +8,17 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "freertos/event_groups.h"
 
 namespace {
 
+// Log tags
 constexpr char TAG[] = "MAIN";
 constexpr char SENSOR_TAG[] = "SENSOR";
 constexpr char MONITOR_TAG[] = "MONITOR";
+constexpr char ALARM_TAG[] = "ALARM";
 
+// I2C configuration
 constexpr gpio_num_t I2C_SDA = GPIO_NUM_8;
 constexpr gpio_num_t I2C_SCL = GPIO_NUM_9;
 
@@ -27,13 +31,8 @@ constexpr Ads1115::PgaRange PGA_RANGE =
 constexpr Ads1115::DataRate DATA_RATE =
     Ads1115::DataRate::Sps8;
 
+// Temperature measurement configuration
 constexpr std::size_t SAMPLE_COUNT = 8;
-
-constexpr uint32_t SENSOR_TASK_STACK_SIZE = 4096;
-constexpr uint32_t MONITOR_TASK_STACK_SIZE = 3072;
-
-constexpr UBaseType_t SENSOR_TASK_PRIORITY = 5;
-constexpr UBaseType_t MONITOR_TASK_PRIORITY = 2;
 
 struct TemperatureReading {
     float voltage;
@@ -45,12 +44,40 @@ struct TemperatureReading {
     esp_err_t conversion_result;
 };
 
+// Task configuration
+constexpr uint32_t SENSOR_TASK_STACK_SIZE = 2560;
+constexpr uint32_t MONITOR_TASK_STACK_SIZE = 2048;
+constexpr uint32_t ALARM_TASK_STACK_SIZE = 2048;
+
+constexpr UBaseType_t SENSOR_TASK_PRIORITY = 5;
+constexpr UBaseType_t MONITOR_TASK_PRIORITY = 2;
+constexpr UBaseType_t ALARM_TASK_PRIORITY = 4;
+
+// System-state configuration 
+constexpr EventBits_t PROBE_FAULT_BIT =
+    BIT0;
+
+constexpr EventBits_t TARGET_REACHED_BIT =
+    BIT1;
+
+constexpr float TARGET_TEMPERATURE_CELSIUS =
+    30.0f; // Approximately 160°F
+
+struct ApplicationContext {
+    QueueHandle_t monitor_queue;
+    QueueHandle_t alarm_queue;
+    EventGroupHandle_t system_events;
+};
+
+ApplicationContext application_context{};
+
+// Task functions
 void sensor_task(void* parameter)
 {
-    auto reading_queue =
-        static_cast<QueueHandle_t>(parameter);
+    auto* context =
+        static_cast<ApplicationContext*>(parameter);
 
-    configASSERT(reading_queue != nullptr);
+    configASSERT(context != nullptr);
 
     // This task owns the I2C bus.
     i2c_master_bus_config_t bus_config{};
@@ -106,6 +133,9 @@ void sensor_task(void* parameter)
     TickType_t last_wake_time =
         xTaskGetTickCount();
 
+    //High-water mark for the task stack usage
+    uint32_t measurement_count = 0;
+
     while (true) {
         TemperatureReading reading{};
 
@@ -143,20 +173,55 @@ void sensor_task(void* parameter)
                             reading.temperature_celsius
                         );
                 }
+
+                xEventGroupClearBits(
+                    context->system_events,
+                    PROBE_FAULT_BIT
+                );
+            } else {
+                xEventGroupSetBits(
+                    context->system_events,
+                    PROBE_FAULT_BIT
+                );
             }
         }
 
-        if (xQueueOverwrite(
-                reading_queue,
+        const BaseType_t monitor_queue_result =
+        xQueueOverwrite(
+            context->monitor_queue,
+            &reading
+        );
+
+        const BaseType_t alarm_queue_result =
+            xQueueOverwrite(
+                context->alarm_queue,
                 &reading
-            ) != pdPASS) {
+            );
+
+        if (monitor_queue_result != pdPASS ||
+            alarm_queue_result != pdPASS) {
 
             ESP_LOGE(
                 SENSOR_TAG,
                 "Failed to update measurement queue"
             );
+}
+
+        //High-water mark for the task stack usage
+        ++measurement_count;
+
+        if (measurement_count % 30 == 0) {
+            const UBaseType_t remaining_stack =
+                uxTaskGetStackHighWaterMark(nullptr);
+
+            ESP_LOGI(
+                SENSOR_TAG,
+                "Minimum remaining stack: %u bytes",
+                static_cast<unsigned>(remaining_stack)
+            );
         }
 
+        // Only read the sensor every 2 seconds to avoid excessive I2C bus traffic
         xTaskDelayUntil(
             &last_wake_time,
             measurement_period
@@ -166,17 +231,18 @@ void sensor_task(void* parameter)
 
 void monitor_task(void* parameter)
 {
-    auto reading_queue =
-        static_cast<QueueHandle_t>(parameter);
+    auto* context =
+        static_cast<ApplicationContext*>(parameter);
 
-    configASSERT(reading_queue != nullptr);
+    configASSERT(context != nullptr);
 
     TemperatureReading reading{};
 
+    uint32_t received_count = 0;
     while (true) {
         const BaseType_t receive_result =
             xQueueReceive(
-                reading_queue,
+                context->monitor_queue,
                 &reading,
                 portMAX_DELAY
             );
@@ -246,6 +312,90 @@ void monitor_task(void* parameter)
             );
             break;
         }
+
+        ++received_count;
+
+        if (received_count % 30 == 0) {
+            const UBaseType_t remaining_stack =
+                uxTaskGetStackHighWaterMark(nullptr);
+
+            ESP_LOGI(
+                MONITOR_TAG,
+                "Minimum remaining stack: %u bytes",
+                static_cast<unsigned>(remaining_stack)
+            );
+        }
+    }
+}
+
+
+void alarm_task(void* parameter)
+{
+    auto* context =
+        static_cast<ApplicationContext*>(parameter);
+
+    configASSERT(context != nullptr);
+
+    TemperatureReading reading{};
+    bool alarm_was_active = false;
+
+    uint32_t alarmed_count = 0;
+
+    while (true) {
+        const BaseType_t received =
+            xQueueReceive(
+                context->alarm_queue,
+                &reading,
+                portMAX_DELAY
+            );
+
+        if (received != pdTRUE) {
+            continue;
+        }
+
+        const bool target_reached =
+            reading.conversion_result == ESP_OK &&
+            reading.probe_status ==
+                NtcThermistor::ProbeStatus::Normal &&
+            reading.temperature_celsius >=
+                TARGET_TEMPERATURE_CELSIUS;
+
+        if (target_reached) {
+            xEventGroupSetBits(
+                context->system_events,
+                TARGET_REACHED_BIT
+            );
+
+            if (!alarm_was_active) {
+                ESP_LOGW(
+                    ALARM_TAG,
+                    "Target reached: %.2f C",
+                    static_cast<double>(
+                        reading.temperature_celsius
+                    )
+                );
+            }
+        } else {
+            xEventGroupClearBits(
+                context->system_events,
+                TARGET_REACHED_BIT
+            );
+        }
+
+        alarm_was_active = target_reached;
+
+        ++alarmed_count;
+
+        if (alarmed_count % 30 == 0) {
+            const UBaseType_t remaining_stack =
+                uxTaskGetStackHighWaterMark(nullptr);
+
+            ESP_LOGI(
+                ALARM_TAG,
+                "Minimum remaining stack: %u bytes",
+                static_cast<unsigned>(remaining_stack)
+            );
+        }
     }
 }
 
@@ -253,17 +403,47 @@ void monitor_task(void* parameter)
 
 extern "C" void app_main()
 {
-    QueueHandle_t reading_queue =
+    application_context.monitor_queue =
         xQueueCreate(
             1,
             sizeof(TemperatureReading)
         );
 
-    if (reading_queue == nullptr) {
+    application_context.alarm_queue =
+        xQueueCreate(
+            1,
+            sizeof(TemperatureReading)
+        );
+
+    application_context.system_events =
+        xEventGroupCreate();
+
+    if (application_context.monitor_queue == nullptr ||
+        application_context.alarm_queue == nullptr ||
+        application_context.system_events == nullptr) {
+
         ESP_LOGE(
             TAG,
-            "Failed to create reading queue"
+            "Failed to create FreeRTOS resources"
         );
+
+        if (application_context.monitor_queue != nullptr) {
+            vQueueDelete(
+                application_context.monitor_queue
+            );
+        }
+
+        if (application_context.alarm_queue != nullptr) {
+            vQueueDelete(
+                application_context.alarm_queue
+            );
+        }
+
+        if (application_context.system_events != nullptr) {
+            vEventGroupDelete(
+                application_context.system_events
+            );
+        }
 
         return;
     }
@@ -271,12 +451,15 @@ extern "C" void app_main()
     TaskHandle_t monitor_task_handle =
         nullptr;
 
+    TaskHandle_t alarm_task_handle =
+        nullptr;
+
     const BaseType_t monitor_created =
         xTaskCreate(
             monitor_task,
             "monitor_task",
             MONITOR_TASK_STACK_SIZE,
-            reading_queue,
+            &application_context,
             MONITOR_TASK_PRIORITY,
             &monitor_task_handle
         );
@@ -287,7 +470,51 @@ extern "C" void app_main()
             "Failed to create monitor task"
         );
 
-        vQueueDelete(reading_queue);
+        vQueueDelete(
+            application_context.monitor_queue
+        );
+
+        vQueueDelete(
+            application_context.alarm_queue
+        );
+
+        vEventGroupDelete(
+            application_context.system_events
+        );
+
+        return;
+    }
+
+    const BaseType_t alarm_created =
+        xTaskCreate(
+            alarm_task,
+            "alarm_task",
+            ALARM_TASK_STACK_SIZE,
+            &application_context,
+            ALARM_TASK_PRIORITY,
+            &alarm_task_handle
+        );
+
+    if (alarm_created != pdPASS) {
+        ESP_LOGE(
+            TAG,
+            "Failed to create alarm task"
+        );
+
+        vTaskDelete(monitor_task_handle);
+
+        vQueueDelete(
+            application_context.monitor_queue
+        );
+
+        vQueueDelete(
+            application_context.alarm_queue
+        );
+
+        vEventGroupDelete(
+            application_context.system_events
+        );
+
         return;
     }
 
@@ -296,7 +523,7 @@ extern "C" void app_main()
             sensor_task,
             "sensor_task",
             SENSOR_TASK_STACK_SIZE,
-            reading_queue,
+            &application_context,
             SENSOR_TASK_PRIORITY,
             nullptr
         );
@@ -307,13 +534,26 @@ extern "C" void app_main()
             "Failed to create sensor task"
         );
 
+        vTaskDelete(alarm_task_handle);
         vTaskDelete(monitor_task_handle);
-        vQueueDelete(reading_queue);
+
+        vQueueDelete(
+            application_context.monitor_queue
+        );
+
+        vQueueDelete(
+            application_context.alarm_queue
+        );
+
+        vEventGroupDelete(
+            application_context.system_events
+        );
+
         return;
     }
 
     ESP_LOGI(
         TAG,
-        "Sensor and monitor tasks created"
+        "Sensor, alarm and monitor tasks created"
     );
 }
