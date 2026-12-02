@@ -2,7 +2,7 @@
 
 An ESP32-S3–based remote meat thermometer developed as a hands-on embedded-systems project. The project is being built from first principles to practise hardware interfacing, ESP-IDF development, sensor calibration, debugging, testing, and technical documentation.
 
-> **Status:** The complete single-probe path now reports live temperature from ADS1115 voltage, includes basic open/short detection, and uses an updated Steinhart–Hart model measured through 210.8°F. Independent accuracy validation is still pending.
+> **Status:** The thermometer now runs sensor, monitor, and alarm tasks and uses the ADS1115 `ALERT/RDY` output on GPIO10 for interrupt-driven single-shot acquisition. SPI display integration is next.
 
 ## Project Goal
 
@@ -50,7 +50,7 @@ See [Bill of Materials](docs/bill-of-materials.md) for the current component sta
 
 ## Current Milestone
 
-The sequential firmware now averages ADS1115 readings, classifies basic probe faults, converts voltage to resistance, applies the calibrated Steinhart–Hart model, and logs live temperature. The current milestone is to preserve that working path while moving it into a periodic sensor task that publishes complete readings through a one-item FreeRTOS queue.
+The working measurement path now runs in a sensor task, publishes copied readings to monitor and alarm queues, tracks system state with event-group bits, and waits for ADS1115 conversions through GPIO10 task notifications. The current milestone is to integrate the 3.2-inch MSP3218 SPI TFT display without disturbing sensor ownership or timing.
 
 ## Planned Development Stages
 
@@ -62,10 +62,14 @@ The sequential firmware now averages ADS1115 readings, classifies basic probe fa
 6. [ ] Complete independent probe-calibration validation.
 7. [x] Convert resistance into temperature.
 8. [x] Add basic open/short probe-fault detection.
-9. [ ] Refactor acquisition into FreeRTOS tasks and queues.
-10. [ ] Add automated tests and fault-persistence logic.
-11. [ ] Expand to multiple probes.
-12. [ ] Add remote communication and a user-facing interface.
+9. [x] Refactor acquisition into sensor, monitor, and alarm tasks.
+10. [x] Add target-alarm state and latest-reading queues.
+11. [x] Add ADS1115 `ALERT/RDY` conversion-ready interrupt handling.
+12. [ ] Correct production alarm settings and strengthen fault propagation.
+13. [ ] Integrate the MSP3218 SPI TFT display.
+14. [ ] Add automated tests and fault-persistence logic.
+15. [ ] Expand to multiple probes.
+16. [ ] Add remote communication.
 
 ## Important Limitations
 
