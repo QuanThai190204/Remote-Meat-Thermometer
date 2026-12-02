@@ -10,8 +10,9 @@ This allocation applies to the current Freenove ESP32-S3-WROOM Board Lite protot
 | GND | Shared ground | Provides a common voltage reference |
 | GPIO8 | I²C SDA | Available general-purpose pin; no conflict with required onboard resources |
 | GPIO9 | I²C SCL | Available, adjacent to GPIO8, and suitable for I²C routing |
+| GPIO10 | ADS1115 `ALERT/RDY` input | Receives the active-low conversion-ready falling edge; internal pull-up enabled in firmware |
 
-The ESP32-S3 GPIO matrix allows the I²C peripheral to be routed to suitable general-purpose pins. The firmware must explicitly configure GPIO8 as SDA and GPIO9 as SCL.
+The ESP32-S3 GPIO matrix allows the I²C peripheral to be routed to suitable general-purpose pins. The firmware explicitly configures GPIO8 as SDA, GPIO9 as SCL, and GPIO10 as the ADS1115 conversion-ready interrupt input. The breakout measures approximately 10 kΩ from `ALERT/RDY` to VDD, indicating an onboard pull-up; the GPIO10 internal pull-up is also enabled.
 
 ## Pins Reserved or Avoided
 
