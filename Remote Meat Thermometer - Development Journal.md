@@ -899,3 +899,127 @@ This is the first point where the firmware can report a live temperature rather 
 
 Today connected the earlier calibration work to the actual firmware and produced the first working live-temperature path. The most important lesson was that a plausible numerical output is not automatically a valid sensor measurement: the floating-input test passed every formula while representing no real temperature. Adding fault classification and planning a small FreeRTOS architecture made the next stage clearer without hiding untested concurrency behind the successful sequential prototype.
 
+---
+
+## Day 13 — December 2, 2026
+
+### Objective
+
+Refactor the working sequential measurement loop into a small FreeRTOS architecture, add a target-temperature alarm path, and replace ADS1115 conversion polling with an interrupt-driven `ALERT/RDY` notification.
+
+### Progress
+
+#### FreeRTOS task and data-flow implementation
+
+I replaced the single application loop with three tasks that exchange copied `TemperatureReading` structures:
+
+- `sensor_task`, priority 5: owns the I²C bus and ADS1115, performs acquisition and conversion, updates system state, and publishes readings.
+- `alarm_task`, priority 4: receives the latest reading, evaluates the target temperature, and reports an alarm transition.
+- `monitor_task`, priority 2: blocks for readings and logs voltage, resistance, temperature, or probe faults.
+
+`TemperatureReading` carries the measured voltage, calculated resistance, Celsius temperature, `ProbeStatus`, and ESP-IDF conversion result. Separate one-element `monitor_queue` and `alarm_queue` objects use `xQueueOverwrite()`, so each consumer receives the most recent complete value without a growing backlog. An `ApplicationContext` groups both queues and the system event group passed to the tasks.
+
+The event group currently defines:
+
+- `PROBE_FAULT_BIT = BIT0`
+- `TARGET_REACHED_BIT = BIT1`
+
+The sensor task sets or clears the probe-fault bit based on the classified reading. The alarm task sets the target bit when a valid normal reading reaches the threshold, clears it otherwise, and logs the alarm only when the state changes from inactive to active.
+
+I kept explicit startup failure handling. If queue, event-group, or task creation fails, `app_main()` logs the failure and deletes resources or tasks that were already created. The task functions still use `configASSERT()` to reject an invalid context pointer, but resource-creation failures are handled explicitly rather than converted to assertions.
+
+#### Queue bug and alarm validation
+
+The first alarm path did not receive data because two queue writes had been joined with the `&&` operator. Once the monitor write succeeded, C++ short-circuit evaluation skipped the alarm-queue write. I corrected this by calling both `xQueueOverwrite()` operations separately and then checking whether either result was not `pdPASS`.
+
+After the correction, the alarm path worked. The source currently uses `30.0°C` as a temporary test threshold, but its comment says “approximately 160°F.” That comment is incorrect: 30°C is 86°F. The earlier intended cooking target was approximately 71°C/160°F, so the test value and comment must be corrected before the alarm is treated as a product setting.
+
+#### Stack measurement and adjustment
+
+I used `uxTaskGetStackHighWaterMark()` to observe minimum remaining stack rather than guessing only from the initial allocations. With the earlier 4096-byte sensor stack and 3072-byte monitor stack, the recorded minimum remaining space was:
+
+- Sensor: `2704 bytes`
+- Monitor: `1932 bytes`
+
+Based on that evidence, the committed task sizes were reduced to:
+
+- Sensor: `2560 bytes`
+- Alarm: `2048 bytes`
+- Monitor: `2048 bytes`
+
+The alarm task reported `860 bytes` remaining and retained its 2048-byte allocation. These measurements are useful evidence, but stack headroom should be measured again after adding the interrupt path, display driver, and future communication features.
+
+#### ADS1115 conversion-ready interrupt
+
+I connected the ADS1115 `ALERT/RDY` output to ESP32-S3 GPIO10 and configured an active-low falling-edge GPIO interrupt. The ADS1115 driver now writes `LoThresh = 0x0000` and `HiThresh = 0x8000`, then selects `ComparatorQueue::AssertAfterOne` so `ALERT/RDY` acts as a conversion-ready output.
+
+The ADC remains in single-shot mode. For each of eight samples, the sensor task:
+
+1. Starts one ADS1115 conversion over I²C.
+2. Blocks in `ulTaskNotifyTake()` for up to 250 ms.
+3. Receives a direct task notification from the GPIO ISR when `ALERT/RDY` falls.
+4. Reads the conversion register and adds the voltage to the average.
+
+The ISR does only minimal work: `vTaskNotifyGiveFromISR()` marks the sensor task ready, and `portYIELD_FROM_ISR()` requests an immediate context switch when the newly awakened sensor task has higher priority. Without that yield, the task may wait until the scheduler's next opportunity; it does not wait for the full notification timeout.
+
+The current ISR is not marked `IRAM_ATTR`, and the ISR service is installed without the IRAM flag. IRAM-safe interrupt handling remains intentionally deferred because this implementation does not require operation while the flash cache is unavailable.
+
+#### Interrupt testing and pull-up investigation
+
+Disabling the GPIO interrupt produced the expected conversion timeout, confirming that the new acquisition path depends on the ISR notification rather than the old configuration-register polling.
+
+Physically disconnecting the `ALERT/RDY` wire was initially misleading because the GPIO input could float and create false falling edges, allowing apparently valid progress. Disconnecting AIN0 similarly produced a floating reading near 0.92 V rather than a reliable fault. These tests showed that disconnect testing must account for the electrical state of every input, not just the software path.
+
+The ADS1115 `ALERT/RDY` output is open drain and therefore needs a pull-up to VDD. The circuit worked without a separate external resistor because the breakout was later measured at approximately `10 kΩ` between `ALERT/RDY` and VDD, confirming an onboard pull-up. GPIO10's internal pull-up is now also enabled as a backup. The two pull-ups operate in parallel; the estimated combined resistance and sink current remain reasonable for the ADS1115 output. The final interrupt-driven measurement path was confirmed working.
+
+### Key Design Decisions
+
+- Give the sensor task sole ownership of the I²C bus and ADC.
+- Copy complete readings through separate one-element queues for monitoring and alarms.
+- Use event-group bits for system state while queues carry measurement data.
+- Keep sensor priority above alarm and monitor priorities.
+- Retain single-shot ADS1115 conversions and use `ALERT/RDY` only to replace readiness polling.
+- Use direct task notification from the ISR because exactly one sensor task waits for conversion completion.
+- Enable the GPIO10 internal pull-up while retaining the breakout's measured onboard pull-up.
+- Defer IRAM-safe ISR requirements until the project has a real need for cache-disabled interrupt operation.
+
+### Connection to the Thermometer Project
+
+The firmware now separates measurement, monitoring, and alarm responsibilities while keeping one clear owner for the hardware interface. The sensor task can block while a conversion is running, allowing other tasks to execute instead of repeatedly polling the ADS1115 configuration register.
+
+This creates the foundation for the next user-facing feature. The planned 3.2-inch MSP3218 SPI TFT display can become another consumer of completed readings without taking ownership of the ADC or duplicating temperature calculations.
+
+### What I Learned
+
+- Queue-copy semantics allow tasks to exchange complete readings without sharing the lifetime of a local object.
+- C++ short-circuit evaluation can accidentally suppress a required side effect when function calls are combined with `&&` or `||`.
+- Stack high-water marks show the minimum unused stack observed and support evidence-based sizing.
+- Event groups are useful for state flags, while queues carry structured measurement data.
+- An open-drain interrupt output needs a pull-up even though the ISR logic is configured in software.
+- A GPIO interrupt wakes a blocked task through the scheduler; the ISR should not perform I²C or temperature calculations.
+- Single-shot conversion and interrupt-driven readiness are compatible—the interrupt replaces polling, not the conversion mode.
+- A disconnected wire does not automatically create a deterministic logic level; floating inputs can generate believable but false behavior.
+
+### Open Questions and Risks
+
+- Replace the temporary `30.0°C` alarm test threshold and correct the inaccurate “approximately 160°F” comment.
+- Set `PROBE_FAULT_BIT` for conversion timeouts and other acquisition errors, not only classified voltage faults.
+- Decide whether the internal GPIO10 pull-up should remain enabled once the onboard pull-up is fully characterized.
+- Re-measure all task stack high-water marks after adding display and communication code.
+- Verify `ALERT/RDY` timing with an oscilloscope or logic analyzer if detailed latency evidence is needed.
+- Add cleanup or recovery behavior if sensor-task initialization fails after other tasks have started.
+- The MSP3218 display controller, voltage requirements, SPI pins, and driver have not yet been verified.
+
+### Next Steps
+
+1. Correct the production alarm threshold and its Fahrenheit comment.
+2. Propagate ADC timeouts and conversion failures into the system fault state.
+3. Re-test normal, open-probe, short-probe, and disabled-interrupt behavior.
+4. Inspect the 3.2-inch MSP3218 SPI TFT module and identify its controller and required pins.
+5. Allocate SPI pins without conflicting with I²C, GPIO10, USB/JTAG, PSRAM, or boot-strapping pins.
+6. Add a display task or service that consumes completed temperature readings without accessing the ADS1115 directly.
+
+### Reflection
+
+Today was valuable because the problems were not only coding mistakes—they exposed how C++ evaluation order, GPIO electrical behavior, FreeRTOS scheduling, and an ADC's open-drain output interact. Fixing the skipped alarm-queue write and the misleading floating interrupt test made the design more understandable than if it had worked immediately. The firmware has now moved from one sequential loop to a real multitask and interrupt-driven structure, while still keeping hardware ownership and data flow clear.
+
