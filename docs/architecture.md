@@ -33,15 +33,17 @@ Separating these responsibilities will allow each layer to be tested independent
 - The conversion layer turns resistance into temperature using calibrated probe data.
 - The application layer handles reporting, alarms, connectivity, and user-facing behavior.
 
-## Near-Term FreeRTOS Architecture
+## Implemented FreeRTOS Architecture
 
-The next implementation step is limited to two tasks and a one-item latest-reading queue:
+The current firmware uses three tasks:
 
-- **Sensor task (proposed priority 5):** owns acquisition, probe-fault classification, and temperature conversion on a two-second `xTaskDelayUntil()` cadence.
-- **Monitor task (proposed priority 2):** blocks on the queue and logs completed readings.
-- **Latest-reading queue:** stores one copied `TemperatureReading` containing voltage, resistance, Celsius temperature, probe status, and conversion result.
+- **Sensor task — priority 5, 2560-byte stack:** owns I²C and ADS1115 access, performs fault classification and temperature conversion, updates event bits, and publishes readings every two seconds.
+- **Alarm task — priority 4, 2048-byte stack:** evaluates the latest reading and records target-temperature state.
+- **Monitor task — priority 2, 2048-byte stack:** blocks for readings and produces diagnostic logs.
 
-This design has been reviewed but not implemented or tested. Queue and task creation will initially retain explicit failure checks and cleanup; changing fatal startup failures to `configASSERT()` was considered and deferred.
+Two one-element queues copy the latest `TemperatureReading` to the alarm and monitor consumers. The structure contains voltage, resistance, Celsius temperature, probe status, and conversion result. `PROBE_FAULT_BIT` and `TARGET_REACHED_BIT` store system state in an event group.
+
+The sensor task starts each ADS1115 single-shot conversion and blocks on a direct task notification. GPIO10 receives the active-low `ALERT/RDY` falling edge; the ISR uses `vTaskNotifyGiveFromISR()` and `portYIELD_FROM_ISR()`. Eight completed samples are averaged for each published reading. Resource creation retains explicit failure handling and cleanup.
 
 ## Future Expansion
 
