@@ -33,6 +33,16 @@ Separating these responsibilities will allow each layer to be tested independent
 - The conversion layer turns resistance into temperature using calibrated probe data.
 - The application layer handles reporting, alarms, connectivity, and user-facing behavior.
 
+## Near-Term FreeRTOS Architecture
+
+The next implementation step is limited to two tasks and a one-item latest-reading queue:
+
+- **Sensor task (proposed priority 5):** owns acquisition, probe-fault classification, and temperature conversion on a two-second `xTaskDelayUntil()` cadence.
+- **Monitor task (proposed priority 2):** blocks on the queue and logs completed readings.
+- **Latest-reading queue:** stores one copied `TemperatureReading` containing voltage, resistance, Celsius temperature, probe status, and conversion result.
+
+This design has been reviewed but not implemented or tested. Queue and task creation will initially retain explicit failure checks and cleanup; changing fatal startup failures to `configASSERT()` was considered and deferred.
+
 ## Future Expansion
 
 The ADS1115 provides four multiplexed analog inputs. Additional ADS1115 devices may share the I²C bus if they use different addresses. Wireless communication and the final user interface will be selected after the sensing subsystem is validated.
