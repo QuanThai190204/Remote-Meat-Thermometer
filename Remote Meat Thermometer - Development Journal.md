@@ -932,7 +932,7 @@ I kept explicit startup failure handling. If queue, event-group, or task creatio
 
 The first alarm path did not receive data because two queue writes had been joined with the `&&` operator. Once the monitor write succeeded, C++ short-circuit evaluation skipped the alarm-queue write. I corrected this by calling both `xQueueOverwrite()` operations separately and then checking whether either result was not `pdPASS`.
 
-After the correction, the alarm path worked. The source currently uses `30.0°C` as a temporary test threshold, but its comment says “approximately 160°F.” That comment is incorrect: 30°C is 86°F. The earlier intended cooking target was approximately 71°C/160°F, so the test value and comment must be corrected before the alarm is treated as a product setting.
+After the queue correction, the alarm path worked. A follow-up review found that the source still used a temporary `30.0°C` threshold while its comment said “approximately 160°F.” I corrected the target to `71.0°C`, which is approximately 160°F. I also changed fault-state handling so ADS1115 timeouts, conversion errors, calculation failures, and classified probe faults all set `PROBE_FAULT_BIT`; only a fully valid normal reading clears it.
 
 #### Stack measurement and adjustment
 
@@ -1002,8 +1002,6 @@ This creates the foundation for the next user-facing feature. The planned 3.2-in
 
 ### Open Questions and Risks
 
-- Replace the temporary `30.0°C` alarm test threshold and correct the inaccurate “approximately 160°F” comment.
-- Set `PROBE_FAULT_BIT` for conversion timeouts and other acquisition errors, not only classified voltage faults.
 - Decide whether the internal GPIO10 pull-up should remain enabled once the onboard pull-up is fully characterized.
 - Re-measure all task stack high-water marks after adding display and communication code.
 - Verify `ALERT/RDY` timing with an oscilloscope or logic analyzer if detailed latency evidence is needed.
@@ -1012,12 +1010,10 @@ This creates the foundation for the next user-facing feature. The planned 3.2-in
 
 ### Next Steps
 
-1. Correct the production alarm threshold and its Fahrenheit comment.
-2. Propagate ADC timeouts and conversion failures into the system fault state.
-3. Re-test normal, open-probe, short-probe, and disabled-interrupt behavior.
-4. Inspect the 3.2-inch MSP3218 SPI TFT module and identify its controller and required pins.
-5. Allocate SPI pins without conflicting with I²C, GPIO10, USB/JTAG, PSRAM, or boot-strapping pins.
-6. Add a display task or service that consumes completed temperature readings without accessing the ADS1115 directly.
+1. Re-test normal, open-probe, short-probe, and disabled-interrupt behavior after the fault-propagation correction.
+2. Inspect the 3.2-inch MSP3218 SPI TFT module and identify its controller and required pins.
+3. Allocate SPI pins without conflicting with I²C, GPIO10, USB/JTAG, PSRAM, or boot-strapping pins.
+4. Add a display task or service that consumes completed temperature readings without accessing the ADS1115 directly.
 
 ### Reflection
 
