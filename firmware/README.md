@@ -34,7 +34,7 @@ Initial stack measurements with larger allocations showed 2704 bytes remaining f
 
 An early expression combined two queue writes with `&&`; C++ short-circuit evaluation skipped the alarm write after a successful monitor write. Both overwrites are now executed separately, and the alarm path was verified.
 
-The current `30.0°C` target is a temporary test value. Its source comment incorrectly labels it as approximately 160°F; 30°C is 86°F. Correcting the production threshold and comment remains required.
+The alarm target is `71.0°C`, approximately `160°F`. The sensor task also sets `PROBE_FAULT_BIT` for ADS1115 timeouts, conversion errors, calculation failures, and classified probe faults.
 
 ## Verified
 
@@ -49,8 +49,6 @@ The current `30.0°C` target is a temporary test value. Its source comment incor
 
 ## Open Work
 
-- Correct the alarm threshold and Fahrenheit comment.
-- Treat ADC timeout or conversion failure as system fault state.
 - Re-measure stack headroom after display and communication integration.
 - Validate fault behavior with controlled open and short tests.
 - Independently measure divider supply and fixed resistor.
