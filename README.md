@@ -50,7 +50,7 @@ See [Bill of Materials](docs/bill-of-materials.md) for the current component sta
 
 ## Current Milestone
 
-The working measurement path now runs in a sensor task, publishes copied readings to monitor and alarm queues, tracks system state with event-group bits, and waits for ADS1115 conversions through GPIO10 task notifications. The current milestone is to integrate the 3.2-inch MSP3218 SPI TFT display without disturbing sensor ownership or timing.
+The working measurement path now runs in a sensor task, publishes copied readings to monitor and alarm queues, tracks system state with event-group bits, treats acquisition and conversion failures as faults, and waits for ADS1115 conversions through GPIO10 task notifications. The current milestone is to integrate the 3.2-inch MSP3218 SPI TFT display without disturbing sensor ownership or timing.
 
 ## Planned Development Stages
 
@@ -65,7 +65,7 @@ The working measurement path now runs in a sensor task, publishes copied reading
 9. [x] Refactor acquisition into sensor, monitor, and alarm tasks.
 10. [x] Add target-alarm state and latest-reading queues.
 11. [x] Add ADS1115 `ALERT/RDY` conversion-ready interrupt handling.
-12. [ ] Correct production alarm settings and strengthen fault propagation.
+12. [x] Correct production alarm settings and strengthen fault propagation.
 13. [ ] Integrate the MSP3218 SPI TFT display.
 14. [ ] Add automated tests and fault-persistence logic.
 15. [ ] Expand to multiple probes.
