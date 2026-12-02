@@ -1,64 +1,66 @@
 # Firmware
 
-The ESP-IDF v6.1.1 C++ prototype now implements the first complete sequential single-probe path:
+The ESP-IDF v6.1.1 C++ prototype now uses FreeRTOS tasks, queues, event groups, and a GPIO interrupt for the complete single-probe measurement path.
 
-- I²C initializes on GPIO8/GPIO9 at 100 kHz.
-- The `ads1115` component performs single-shot conversion and eight-sample averaging.
-- The `ntc_thermistor` component converts voltage to resistance, applies Steinhart–Hart conversion, and classifies basic probe faults.
-- The application runs the measurement loop every two seconds with `xTaskDelayUntil()`.
-- Connected-probe testing produced live resistance and temperature output.
+## Implemented Runtime Architecture
 
-## Implemented Components
+- **Sensor task:** priority 5, 2560-byte stack. Owns I²C and ADS1115 access, averages eight samples, performs probe and temperature conversion, updates event bits, and publishes every two seconds.
+- **Alarm task:** priority 4, 2048-byte stack. Evaluates target temperature and records alarm state.
+- **Monitor task:** priority 2, 2048-byte stack. Blocks on its queue and logs readings or faults.
+- **Queues:** separate one-element monitor and alarm queues receive copied `TemperatureReading` structures through `xQueueOverwrite()`.
+- **Event group:** stores `PROBE_FAULT_BIT` and `TARGET_REACHED_BIT`.
 
-- `main/main.cpp`: I²C lifecycle, acquisition, fault handling, conversion sequencing, and logging.
-- `components/ads1115/`: ADS1115 registration, register access, ready polling, voltage scaling, and averaging.
-- `components/ntc_thermistor/`: divider equation, Steinhart–Hart conversion, validation, and `ProbeStatus`.
+Startup code checks queue, event-group, and task creation results and cleans up already-created resources after a failure.
 
-## Thermistor Model
+## ADS1115 Conversion-Ready Interrupt
 
-The component expects resistance in ohms and uses `1/T = A + B ln(R) + C[ln(R)]³`, with `T` in kelvin:
+ADS1115 `ALERT/RDY` connects to ESP32-S3 GPIO10. The driver writes `LoThresh = 0x0000` and `HiThresh = 0x8000`, enables assertion after one event, and continues using single-shot conversions.
 
-- `A = 6.91185836322301 × 10⁻⁴`
-- `B = 2.17972892122434 × 10⁻⁴`
-- `C = 9.45272223707700 × 10⁻⁸`
+For each of eight samples:
 
-Calibration measurements span 35.8–210.8°F. The inconsistent `135.3°F → 29.12 kΩ` pair remains excluded. The firmware currently uses provisional divider constants of `3.404125 V` and `22190 Ω`; both require independent measurement.
+1. The sensor task starts a conversion.
+2. It blocks in `ulTaskNotifyTake()` for up to 250 ms.
+3. The active-low GPIO10 falling edge runs a minimal ISR.
+4. `vTaskNotifyGiveFromISR()` wakes the sensor task, and `portYIELD_FROM_ISR()` requests immediate scheduling when appropriate.
+5. The sensor task reads and scales the conversion result.
 
-## Probe-Fault Classification
+The ISR is not currently `IRAM_ATTR`; IRAM-safe operation is deferred. Disabling the GPIO interrupt produced the expected timeout, confirming dependence on the notification path.
 
-`detect_probe_status()` returns:
+The breakout measures approximately 10 kΩ between `ALERT/RDY` and VDD, confirming an onboard pull-up. GPIO10's internal pull-up is also enabled.
 
-- `InvalidReading` for a non-finite voltage
-- `ShortCircuit` below `0.05 V`
-- `OpenCircuit` above `3.354125 V`
-- `Normal` otherwise
+## Task and Alarm Testing
 
-Classification occurs before resistance and temperature conversion. It reports likely conditions but does not replace hardware protection.
+Initial stack measurements with larger allocations showed 2704 bytes remaining for the sensor task and 1932 bytes for the monitor task. The committed stacks were reduced to 2560 and 2048 bytes. The 2048-byte alarm stack later showed 860 bytes remaining.
+
+An early expression combined two queue writes with `&&`; C++ short-circuit evaluation skipped the alarm write after a successful monitor write. Both overwrites are now executed separately, and the alarm path was verified.
+
+The current `30.0°C` target is a temporary test value. Its source comment incorrectly labels it as approximately 160°F; 30°C is 86°F. Correcting the production threshold and comment remains required.
 
 ## Verified
 
-1. Build, flash, boot, and serial logging.
-2. ADS1115 detection at `0x48`, configuration, ready polling, raw reads, and voltage conversion.
-3. Eight-sample averaging every two seconds.
-4. Voltage-to-resistance and resistance-to-temperature conversion.
-5. `147.6 kΩ → 62.84°F` versus a `62.6°F` reference.
-6. `12.25 kΩ → 178.20°F` versus a `178.9°F` reference.
-7. Live connected-probe measurement.
-8. Initial open/short/non-finite classification.
+1. Build, flash, boot, and ADS1115 detection at `0x48`.
+2. Voltage, resistance, Steinhart–Hart temperature, and basic probe-fault conversion.
+3. Sensor, monitor, and alarm tasks with copied latest-reading queues.
+4. Target-alarm transition after correcting the skipped queue write.
+5. Runtime stack high-water-mark reporting.
+6. GPIO10 conversion-ready ISR and direct task-notification flow.
+7. Expected `ESP_ERR_TIMEOUT` when the GPIO interrupt is disabled.
+8. Onboard `ALERT/RDY` pull-up measured at approximately 10 kΩ.
 
-## Not Yet Verified
+## Open Work
 
-- Supply voltage and fixed resistor with independent multimeter measurements.
-- End-to-end accuracy across the calibrated range.
-- Fault thresholds under representative noise and connector conditions.
-- Fault persistence/debounce.
-- The proposed FreeRTOS sensor/monitor task and queue architecture.
-- Automated tests, multiple probes, and remote communication.
+- Correct the alarm threshold and Fahrenheit comment.
+- Treat ADC timeout or conversion failure as system fault state.
+- Re-measure stack headroom after display and communication integration.
+- Validate fault behavior with controlled open and short tests.
+- Independently measure divider supply and fixed resistor.
+- Integrate the MSP3218 3.2-inch SPI TFT display.
+- Add automated tests, multiple probes, and remote communication.
 
 ## Next Firmware Milestone
 
-Move the proven sequential path into a periodic sensor task and publish a complete reading through a one-item queue to a blocking monitor task. Preserve explicit creation-failure checks and cleanup during this first refactor.
+Identify the MSP3218 controller and electrical requirements, allocate safe SPI pins, and add a display consumer without allowing display code to access the ADS1115 directly.
 
 ## Configuration and `sdkconfig`
 
-The committed `sdkconfig.defaults` stores shared defaults, including the 16 MB flash size. Run `idf.py set-target esp32s3` from `firmware/` in a clean clone. ESP-IDF then generates the ignored local `sdkconfig` there. The VS Code ESP-IDF extension uses `firmware/` as the project root and exposes the same settings through **ESP-IDF: SDK Configuration Editor (menuconfig)**.
+Run `idf.py set-target esp32s3` from `firmware/` in a clean clone. ESP-IDF generates the ignored local `sdkconfig` there from Kconfig and the committed `sdkconfig.defaults`. The VS Code ESP-IDF extension uses `firmware/` as the project root.
