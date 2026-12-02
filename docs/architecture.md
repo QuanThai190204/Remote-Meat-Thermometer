@@ -37,11 +37,11 @@ Separating these responsibilities will allow each layer to be tested independent
 
 The current firmware uses three tasks:
 
-- **Sensor task — priority 5, 2560-byte stack:** owns I²C and ADS1115 access, performs fault classification and temperature conversion, updates event bits, and publishes readings every two seconds.
+- **Sensor task — priority 5, 2560-byte stack:** owns I²C and ADS1115 access, performs fault classification and temperature conversion, marks any failed measurement as a system fault, and publishes readings every two seconds.
 - **Alarm task — priority 4, 2048-byte stack:** evaluates the latest reading and records target-temperature state.
 - **Monitor task — priority 2, 2048-byte stack:** blocks for readings and produces diagnostic logs.
 
-Two one-element queues copy the latest `TemperatureReading` to the alarm and monitor consumers. The structure contains voltage, resistance, Celsius temperature, probe status, and conversion result. `PROBE_FAULT_BIT` and `TARGET_REACHED_BIT` store system state in an event group.
+Two one-element queues copy the latest `TemperatureReading` to the alarm and monitor consumers. The structure contains voltage, resistance, Celsius temperature, probe status, and conversion result. `PROBE_FAULT_BIT` is set for electrical probe faults, ADS1115 timeouts, and calculation failures; `TARGET_REACHED_BIT` records whether a valid reading has reached the 71.0°C target.
 
 The sensor task starts each ADS1115 single-shot conversion and blocks on a direct task notification. GPIO10 receives the active-low `ALERT/RDY` falling edge; the ISR uses `vTaskNotifyGiveFromISR()` and `portYIELD_FROM_ISR()`. Eight completed samples are averaged for each published reading. Resource creation retains explicit failure handling and cleanup.
 
