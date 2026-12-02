@@ -36,7 +36,7 @@ constexpr Ads1115::DataRate DATA_RATE =
 // Temperature measurement configuration
 constexpr std::size_t SAMPLE_COUNT = 8;
 
-// Conversation-ready
+// Conversion-ready interrupt
 constexpr std::uint32_t CONVERSION_TIMEOUT_MS = 250;
 
 struct TemperatureReading {
@@ -66,7 +66,7 @@ constexpr EventBits_t TARGET_REACHED_BIT =
     BIT1;
 
 constexpr float TARGET_TEMPERATURE_CELSIUS =
-    30.0f; // Approximately 160°F
+    71.0f; // Approximately 160°F
 
 struct ApplicationContext {
     QueueHandle_t monitor_queue;
@@ -78,7 +78,7 @@ ApplicationContext application_context{};
 
 // Helper functions
 
-// Conversation-ready
+// Conversion-ready interrupt
 void ads1115_ready_isr(void* parameter)
 {
     const TaskHandle_t sensor_task_handle =
@@ -318,23 +318,31 @@ void sensor_task(void* parameter)
                         );
                 }
 
-                xEventGroupClearBits(
-                    context->system_events,
-                    PROBE_FAULT_BIT
-                );
-            } else {
-                xEventGroupSetBits(
-                    context->system_events,
-                    PROBE_FAULT_BIT
-                );
             }
         }
 
+        const bool measurement_valid =
+            reading.conversion_result == ESP_OK &&
+            reading.probe_status ==
+                NtcThermistor::ProbeStatus::Normal;
+
+        if (measurement_valid) {
+            xEventGroupClearBits(
+                context->system_events,
+                PROBE_FAULT_BIT
+            );
+        } else {
+            xEventGroupSetBits(
+                context->system_events,
+                PROBE_FAULT_BIT
+            );
+        }
+
         const BaseType_t monitor_queue_result =
-        xQueueOverwrite(
-            context->monitor_queue,
-            &reading
-        );
+            xQueueOverwrite(
+                context->monitor_queue,
+                &reading
+            );
 
         const BaseType_t alarm_queue_result =
             xQueueOverwrite(
@@ -349,7 +357,7 @@ void sensor_task(void* parameter)
                 SENSOR_TAG,
                 "Failed to update measurement queue"
             );
-}
+        }
 
         //High-water mark for the task stack usage
         ++measurement_count;
