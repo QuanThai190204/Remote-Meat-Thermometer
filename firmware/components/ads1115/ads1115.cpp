@@ -43,13 +43,18 @@ esp_err_t Ads1115::start_single_conversion(
     DataRate data_rate
 )
 {
+    const ComparatorQueue comparator_queue =
+        conversion_ready_enabled_
+            ? ComparatorQueue::AssertAfterOne
+            : ComparatorQueue::Disabled;
+
     const std::uint16_t configuration =
         build_configuration(
             mux,
             pga_range,
             OperatingMode::SingleShot,
             data_rate,
-            ComparatorQueue::Disabled
+            comparator_queue
         );
 
     return write_register(
@@ -278,6 +283,37 @@ esp_err_t Ads1115::read_average_voltage(
 
     average_voltage =
         voltage_sum / static_cast<float>(sample_count);
+
+    return ESP_OK;
+}
+
+esp_err_t Ads1115::enable_conversion_ready_pin()
+{
+    constexpr std::uint16_t LOW_THRESHOLD =
+        0x0000;
+
+    constexpr std::uint16_t HIGH_THRESHOLD =
+        0x8000;
+
+    esp_err_t result = write_register(
+        Register::LoThresh,
+        LOW_THRESHOLD
+    );
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    result = write_register(
+        Register::HiThresh,
+        HIGH_THRESHOLD
+    );
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    conversion_ready_enabled_ = true;
 
     return ESP_OK;
 }

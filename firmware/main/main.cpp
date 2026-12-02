@@ -2,6 +2,7 @@
 #include "ntc_thermistor.hpp"
 
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
 
@@ -21,6 +22,7 @@ constexpr char ALARM_TAG[] = "ALARM";
 // I2C configuration
 constexpr gpio_num_t I2C_SDA = GPIO_NUM_8;
 constexpr gpio_num_t I2C_SCL = GPIO_NUM_9;
+constexpr gpio_num_t ADS1115_ALERT = GPIO_NUM_10;
 
 constexpr Ads1115::Mux INPUT =
     Ads1115::Mux::Ain0ToGnd;
@@ -33,6 +35,9 @@ constexpr Ads1115::DataRate DATA_RATE =
 
 // Temperature measurement configuration
 constexpr std::size_t SAMPLE_COUNT = 8;
+
+// Conversation-ready
+constexpr std::uint32_t CONVERSION_TIMEOUT_MS = 250;
 
 struct TemperatureReading {
     float voltage;
@@ -70,6 +75,137 @@ struct ApplicationContext {
 };
 
 ApplicationContext application_context{};
+
+// Helper functions
+
+// Conversation-ready
+void ads1115_ready_isr(void* parameter)
+{
+    const TaskHandle_t sensor_task_handle =
+        static_cast<TaskHandle_t>(parameter);
+
+    BaseType_t higher_priority_task_woken =
+        pdFALSE;
+
+    vTaskNotifyGiveFromISR(
+        sensor_task_handle,
+        &higher_priority_task_woken
+    );
+
+    if (higher_priority_task_woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+esp_err_t configure_ads1115_ready_interrupt(
+    TaskHandle_t sensor_task_handle
+)
+{
+    if (sensor_task_handle == nullptr) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    gpio_config_t gpio_configuration{};
+
+    gpio_configuration.pin_bit_mask =
+        1ULL << static_cast<unsigned>(
+            ADS1115_ALERT
+        );
+
+    gpio_configuration.mode =
+        GPIO_MODE_INPUT;
+
+    gpio_configuration.pull_up_en =
+        GPIO_PULLUP_ENABLE;
+
+    gpio_configuration.pull_down_en =
+        GPIO_PULLDOWN_DISABLE;
+
+    gpio_configuration.intr_type =
+        GPIO_INTR_NEGEDGE;
+
+    esp_err_t result =
+        gpio_config(&gpio_configuration);
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    result = gpio_install_isr_service(0);
+
+    if (result != ESP_OK) {
+        return result;
+    }
+
+    return gpio_isr_handler_add(
+        ADS1115_ALERT,
+        ads1115_ready_isr,
+        sensor_task_handle
+    );
+}
+
+esp_err_t read_average_voltage_with_interrupt(
+    Ads1115& adc,
+    float& average_voltage
+)
+{
+    float voltage_sum = 0.0f;
+
+    // Clear any notification left from a previous timeout.
+    ulTaskNotifyTake(
+        pdTRUE,
+        0
+    );
+
+    for (std::size_t sample = 0;
+         sample < SAMPLE_COUNT;
+         ++sample) {
+
+        esp_err_t result =
+            adc.start_single_conversion(
+                INPUT,
+                PGA_RANGE,
+                DATA_RATE
+            );
+
+        if (result != ESP_OK) {
+            return result;
+        }
+
+        const std::uint32_t notifications_received =
+            ulTaskNotifyTake(
+                pdTRUE,
+                pdMS_TO_TICKS(
+                    CONVERSION_TIMEOUT_MS
+                )
+            );
+
+        if (notifications_received == 0) {
+            return ESP_ERR_TIMEOUT;
+        }
+
+        std::int16_t raw_value = 0;
+
+        result = adc.read_raw(raw_value);
+
+        if (result != ESP_OK) {
+            return result;
+        }
+
+        voltage_sum +=
+            Ads1115::raw_to_voltage(
+                raw_value,
+                PGA_RANGE
+            );
+    }
+
+    average_voltage =
+        voltage_sum /
+        static_cast<float>(SAMPLE_COUNT);
+
+    return ESP_OK;
+}
+
 
 // Task functions
 void sensor_task(void* parameter)
@@ -125,6 +261,17 @@ void sensor_task(void* parameter)
         static_cast<unsigned>(adc.address())
     );
 
+    ESP_ERROR_CHECK(
+        configure_ads1115_ready_interrupt(
+            xTaskGetCurrentTaskHandle()
+        )
+    );
+
+    ESP_ERROR_CHECK(
+        adc.enable_conversion_ready_pin()
+    );
+
+
     NtcThermistor ntc;
 
     const TickType_t measurement_period =
@@ -143,11 +290,8 @@ void sensor_task(void* parameter)
             NtcThermistor::ProbeStatus::InvalidReading;
 
         reading.conversion_result =
-            adc.read_average_voltage(
-                INPUT,
-                PGA_RANGE,
-                DATA_RATE,
-                SAMPLE_COUNT,
+            read_average_voltage_with_interrupt(
+                adc,
                 reading.voltage
             );
 

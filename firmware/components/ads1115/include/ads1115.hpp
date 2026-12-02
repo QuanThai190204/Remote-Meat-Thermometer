@@ -124,7 +124,10 @@ public:
     float& average_voltage
     );
 
+    // Enable the ALERT/RDY pin to indicate when a conversion is ready
+    esp_err_t enable_conversion_ready_pin();
 private:
+    
     //enums
     enum class Register : std::uint8_t
     {
@@ -149,6 +152,8 @@ private:
     Register register_address,
     std::uint16_t& value
     ) const;
+
+    bool conversion_ready_enabled_{false};
 
     
 };
