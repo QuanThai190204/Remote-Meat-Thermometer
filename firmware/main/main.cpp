@@ -66,7 +66,7 @@ constexpr EventBits_t TARGET_REACHED_BIT =
     BIT1;
 
 constexpr float TARGET_TEMPERATURE_CELSIUS =
-    71.0f; // Approximately 160°F
+    30.0f; // Temporary alarm-testing threshold
 
 struct ApplicationContext {
     QueueHandle_t monitor_queue;
@@ -318,31 +318,23 @@ void sensor_task(void* parameter)
                         );
                 }
 
+                xEventGroupClearBits(
+                    context->system_events,
+                    PROBE_FAULT_BIT
+                );
+            } else {
+                xEventGroupSetBits(
+                    context->system_events,
+                    PROBE_FAULT_BIT
+                );
             }
         }
 
-        const bool measurement_valid =
-            reading.conversion_result == ESP_OK &&
-            reading.probe_status ==
-                NtcThermistor::ProbeStatus::Normal;
-
-        if (measurement_valid) {
-            xEventGroupClearBits(
-                context->system_events,
-                PROBE_FAULT_BIT
-            );
-        } else {
-            xEventGroupSetBits(
-                context->system_events,
-                PROBE_FAULT_BIT
-            );
-        }
-
         const BaseType_t monitor_queue_result =
-            xQueueOverwrite(
-                context->monitor_queue,
-                &reading
-            );
+        xQueueOverwrite(
+            context->monitor_queue,
+            &reading
+        );
 
         const BaseType_t alarm_queue_result =
             xQueueOverwrite(
@@ -357,7 +349,7 @@ void sensor_task(void* parameter)
                 SENSOR_TAG,
                 "Failed to update measurement queue"
             );
-        }
+}
 
         //High-water mark for the task stack usage
         ++measurement_count;
