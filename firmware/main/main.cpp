@@ -36,7 +36,7 @@ constexpr Ads1115::DataRate DATA_RATE =
 // Temperature measurement configuration
 constexpr std::size_t SAMPLE_COUNT = 8;
 
-// Conversion-ready interrupt
+// Conversation-ready
 constexpr std::uint32_t CONVERSION_TIMEOUT_MS = 250;
 
 struct TemperatureReading {
@@ -66,7 +66,7 @@ constexpr EventBits_t TARGET_REACHED_BIT =
     BIT1;
 
 constexpr float TARGET_TEMPERATURE_CELSIUS =
-    30.0f; // Temporary alarm-testing threshold
+    30.0f; // Approximately 160°F
 
 struct ApplicationContext {
     QueueHandle_t monitor_queue;
@@ -78,7 +78,7 @@ ApplicationContext application_context{};
 
 // Helper functions
 
-// Conversion-ready interrupt
+// Conversation-ready
 void ads1115_ready_isr(void* parameter)
 {
     const TaskHandle_t sensor_task_handle =
