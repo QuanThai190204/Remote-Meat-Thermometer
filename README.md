@@ -2,7 +2,7 @@
 
 An ESP32-S3–based remote meat thermometer developed as a hands-on embedded-systems project. The project is being built from first principles to practise hardware interfacing, ESP-IDF development, sensor calibration, debugging, testing, and technical documentation.
 
-> **Status:** The thermometer now runs sensor, monitor, and alarm tasks and uses the ADS1115 `ALERT/RDY` output on GPIO10 for interrupt-driven single-shot acquisition. SPI display integration is next.
+> **Status:** The complete single-probe path is working: ADS1115 acquisition, voltage-to-resistance conversion, calibrated Steinhart–Hart temperature conversion, probe-fault detection, FreeRTOS tasks, and GPIO10 conversion-ready interrupts. SPI display integration is next.
 
 ## Project Goal
 
@@ -50,7 +50,7 @@ See [Bill of Materials](docs/bill-of-materials.md) for the current component sta
 
 ## Current Milestone
 
-The working measurement path now runs in a sensor task, publishes copied readings to monitor and alarm queues, tracks system state with event-group bits, treats acquisition and conversion failures as faults, and waits for ADS1115 conversions through GPIO10 task notifications. The current milestone is to integrate the 3.2-inch MSP3218 SPI TFT display without disturbing sensor ownership or timing.
+The working measurement path now converts ADS1115 voltage into thermistor resistance and calibrated Steinhart–Hart temperature inside the sensor task, publishes copied readings to monitor and alarm queues, tracks system state with event-group bits, and waits for conversions through GPIO10 task notifications. The current milestone is to integrate the 3.2-inch MSP3218 SPI TFT display without disturbing sensor ownership or timing.
 
 ## Planned Development Stages
 
@@ -65,7 +65,7 @@ The working measurement path now runs in a sensor task, publishes copied reading
 9. [x] Refactor acquisition into sensor, monitor, and alarm tasks.
 10. [x] Add target-alarm state and latest-reading queues.
 11. [x] Add ADS1115 `ALERT/RDY` conversion-ready interrupt handling.
-12. [x] Correct production alarm settings and strengthen fault propagation.
+12. [ ] Replace the temporary alarm-test threshold with a user-configurable cooking target and strengthen fault propagation.
 13. [ ] Integrate the MSP3218 SPI TFT display.
 14. [ ] Add automated tests and fault-persistence logic.
 15. [ ] Expand to multiple probes.
